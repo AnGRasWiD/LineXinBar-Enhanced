@@ -249,7 +249,7 @@ pub enum Ask {
     /// Does nothing where Steam is already installed, and nothing where a setup
     /// this session started is still running. Both are ordinary: the second is
     /// somebody pressing the row again to see the panel they dismissed.
-    SetUpTheClient,
+    SetUpTheClient { confirmed: bool },
     /// Begin a sign-in to be confirmed by photographing a code.
     SignInWithQr,
     /// Begin one with an account name and a password.
@@ -265,6 +265,8 @@ pub enum Ask {
     SignOut,
     /// Ask Steam for the library again, now, rather than at the next interval.
     Refresh,
+    /// The client was installed, removed or switched to another package.
+    ClientChanged,
     /// Have Valve's client fetch one game.
     Install {
         app_id: u32,
@@ -1043,6 +1045,7 @@ impl std::fmt::Display for StorageRefused {
 /// What Steam says back.
 #[derive(Debug, Clone)]
 pub enum Event {
+    LibraryLoading(bool),
     AchievementProgress(achievements::ProgressHeard),
     Achievements(achievements::Heard),
     InstallAccepted { app_id: u32 },
@@ -1499,6 +1502,7 @@ impl Steam {
         }
         tracing::info!(before = ?self.client_at, after = ?now, "Valve's client has come or gone");
         self.client_at = now;
+        self.ask(Ask::ClientChanged);
         true
     }
 
@@ -1626,13 +1630,21 @@ impl Steam {
         }
     }
 
+    /// Whether the Debian launcher may be waiting for the user's consent.
+    pub fn client_needs_setup_confirmation(&self) -> bool {
+        self.client_at.as_ref().is_some_and(|client| {
+            client::Options::for_client(client)
+                .is_some_and(|options| setup::needs_debian_confirmation(client, &options))
+        })
+    }
+
     /// Have it install itself, saying how that goes.
     ///
     /// Answered by [`Event::Setup`]: once per change while it runs, then
     /// exactly one [`setup::SetUp::Done`] or [`setup::SetUp::Failed`]. Safe to
     /// ask twice — see [`Ask::SetUpTheClient`].
-    pub fn set_up_the_client(&self) {
-        self.ask(Ask::SetUpTheClient);
+    pub fn set_up_the_client(&self, confirmed: bool) {
+        self.ask(Ask::SetUpTheClient { confirmed });
     }
 
     pub fn sign_in_with_qr(&self) {
@@ -2697,13 +2709,15 @@ fn restore(
         .as_ref()
         .map(|restored| restored.games.clone())
         .unwrap_or_default();
-    let _ = events.send(Event::LibraryAsOf(
-        remembered.as_ref().map(|restored| restored.read_at),
-    ));
-    let _ = events.send(Event::Library(library::merge(
-        owned.clone(),
-        &installed_now().games,
-    )));
+    if client::Where::find().is_some() {
+        let _ = events.send(Event::LibraryAsOf(
+            remembered.as_ref().map(|restored| restored.read_at),
+        ));
+        let _ = events.send(Event::Library(library::merge(
+            owned.clone(),
+            &installed_now().games,
+        )));
+    }
 
     // `announced` and the remembered catalogue both travel into the connection,
     // so a CM that answers a moment later does not make the account disappear
@@ -2764,8 +2778,8 @@ fn answer(
         return state;
     }
     match ask {
-        Ask::SetUpTheClient => {
-            set_the_client_up(setting_up, worker, events);
+        Ask::SetUpTheClient { confirmed } => {
+            set_the_client_up(setting_up, worker, events, confirmed);
             state
         }
         Ask::SignInWithQr => match auth::begin_with_qr(wire) {
@@ -3685,7 +3699,13 @@ fn answer(
             );
             state
         }
-        Ask::Refresh => {
+        ask @ (Ask::Refresh | Ask::ClientChanged) => {
+            if matches!(ask, Ask::ClientChanged) && client::Where::find().is_none() {
+                if let State::In { commands, .. } = &state {
+                    let _ = commands.send(cm::Command::Refresh);
+                }
+                return state;
+            }
             // Offline, this is the retry. A session waiting out its five
             // seconds between attempts had nothing anybody could press: the
             // Refresh row did nothing at all, because there was no CM to ask,
@@ -3762,6 +3782,7 @@ fn set_the_client_up(
     setting_up: &mut bool,
     worker: &Sender<WorkerMessage>,
     events: &Sender<Event>,
+    confirmed: bool,
 ) {
     if *setting_up {
         tracing::info!("Valve's client is already being set up by this session");
@@ -3790,7 +3811,7 @@ fn set_the_client_up(
     *setting_up = true;
     let worker = worker.clone();
     std::thread::spawn(move || {
-        setup::run(&client, &options, |word| {
+        setup::run(&client, &options, confirmed, |word| {
             let _ = worker.send(WorkerMessage::SetUp(word));
         });
     });
@@ -5076,10 +5097,12 @@ fn answer_cm(
             // for — see [`client::offline`].
             take_back_any_offline_mode(&stored.account);
             let _ = events.send(Event::Reach(Reach::Online));
-            let _ = events.send(Event::Library(library::merge(
-                owned.clone(),
-                &installed_now().games,
-            )));
+            if client::Where::find().is_some() {
+                let _ = events.send(Event::Library(library::merge(
+                    owned.clone(),
+                    &installed_now().games,
+                )));
+            }
             State::In {
                 stored,
                 account,
@@ -5091,6 +5114,13 @@ fn answer_cm(
                 next_owned: Instant::now() + OWNED_INTERVAL,
                 next_installed: Instant::now() + INSTALLED_INTERVAL,
             }
+        }
+        (
+            cm::Event::LibraryStarted { generation },
+            state @ State::In { generation: expected, .. },
+        ) if generation == expected => {
+            let _ = events.send(Event::LibraryLoading(true));
+            state
         }
         (
             cm::Event::Library { generation, games },
@@ -5120,6 +5150,7 @@ fn answer_cm(
                 owned.clone(),
                 &installed_now().games,
             )));
+            let _ = events.send(Event::LibraryLoading(false));
             State::In {
                 stored,
                 account,
@@ -5149,6 +5180,7 @@ fn answer_cm(
             // A catalogue failure is not an authentication failure. Keep the
             // account, token and last successful catalogue intact.
             tracing::warn!(%reason, "the Steam CM/PICS library could not be read");
+            let _ = events.send(Event::LibraryLoading(false));
             if owned.is_empty() && !library_failure_announced {
                 let _ = events.send(Event::LibraryUnavailable(
                     "Steam accepted the account, but its library could not be read. LineXinBar will try again."
@@ -5655,11 +5687,18 @@ fn advance(
         } => {
             let now = Instant::now();
             if now >= next_owned {
-                let _ = commands.send(cm::Command::Refresh);
+                if client::Where::find().is_some() {
+                    let _ = commands.send(cm::Command::Refresh);
+                }
                 next_owned = now + OWNED_INTERVAL;
             }
             if now >= next_installed {
-                let on_the_disk = installed_now();
+                let has_client = client::Where::find().is_some();
+                let on_the_disk = if has_client {
+                    installed_now()
+                } else {
+                    OnTheDisk::default()
+                };
                 // Before anything is said about a row: a job whose Steam has
                 // gone out from under it can never finish, and is not this
                 // session's to report on any more.
@@ -5685,7 +5724,9 @@ fn advance(
                 // it would otherwise be the one that crawled.
                 let moving = watching.anything_is_moving()
                     || installed.values().any(|game| game.standing.moving());
-                let _ = events.send(Event::Library(library::merge(owned.clone(), &installed)));
+                if has_client {
+                    let _ = events.send(Event::Library(library::merge(owned.clone(), &installed)));
+                }
                 next_installed = now
                     + match moving {
                         true => WHILE_SOMETHING_MOVES,

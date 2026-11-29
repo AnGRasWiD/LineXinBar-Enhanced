@@ -48,6 +48,7 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -147,7 +148,14 @@ pub enum Where {
     Flatpak,
 }
 
+static PREFER_FLATPAK: AtomicBool = AtomicBool::new(false);
+
 impl Where {
+    /// Respect the Steam package selected in this LineXinBar session.
+    pub fn prefer_flatpak(prefer: bool) {
+        PREFER_FLATPAK.store(prefer, Ordering::Relaxed);
+    }
+
     /// Find it. `None` on a machine with no Valve client, which is a machine
     /// where nothing in this integration works and the shell says so once,
     /// plainly, rather than failing at every press.
@@ -170,7 +178,11 @@ impl Where {
             found.push(Where::Native(path));
         }
         if flatpak_deployed() && on_path("flatpak").is_some() {
-            found.push(Where::Flatpak);
+            if PREFER_FLATPAK.load(Ordering::Relaxed) {
+                found.insert(0, Where::Flatpak);
+            } else {
+                found.push(Where::Flatpak);
+            }
         }
         found
     }
@@ -197,6 +209,10 @@ impl Where {
             Where::Native(path) => Installed::Package(path.clone()),
             Where::Flatpak => Installed::Flatpak(FLATPAK_APP),
         }
+    }
+
+    pub(crate) fn uses_debian_installer(&self) -> bool {
+        matches!(self, Self::Native(path) if path == Path::new("/usr/games/steam"))
     }
 
     pub(crate) fn command(&self) -> Command {
@@ -542,13 +558,19 @@ impl Options {
         match client {
             // The two symbolic links the client maintains come first, since
             // those follow a Steam that has been moved, then the directory it
-            // unpacks into — which is also where a client that has never run
-            // will put itself, and so is the fallback.
+            // unpacks into. The Debian launcher has its own first-run path,
+            // which matters before Steam has created its library or log.
             Where::Native(_) => Options {
                 root: crate::library::native_roots(home)
                     .into_iter()
                     .find(|path| crate::library::looks_like_a_root(path))
-                    .unwrap_or_else(|| crate::library::unpacks_into(home)),
+                    .unwrap_or_else(|| {
+                        if client.uses_debian_installer() {
+                            debian_setup_root(home)
+                        } else {
+                            crate::library::unpacks_into(home)
+                        }
+                    }),
                 home: home.join(".steam"),
             },
             Where::Flatpak => {
@@ -560,6 +582,23 @@ impl Options {
             }
         }
     }
+}
+
+/// Match the Debian launcher's directory choice before the client is installed.
+fn debian_setup_root(home: &Path) -> PathBuf {
+    let control = home.join(".steam");
+    for name in ["steam", "root"] {
+        let link = control.join(name);
+        if link.is_symlink() {
+            if let Ok(target) = link.canonicalize() {
+                return target;
+            }
+        }
+    }
+    if control.join("steam").is_dir() {
+        return control;
+    }
+    control.join("debian-installation")
 }
 
 /// The whole of what this shell says to Valve's client on the command line.
@@ -3500,6 +3539,14 @@ pub mod account {
             .is_some_and(|account| !account.trim().is_empty())
     }
 
+    /// Whether this layout retains automatic login for the given account.
+    pub fn remembers_login(home: &Path, account: &str) -> bool {
+        !account.is_empty()
+            && read(&home.join("registry.vdf"))
+                .and_then(|node| node.string(&AUTO_LOGIN_USER).map(str::to_owned))
+                .is_some_and(|name| name.eq_ignore_ascii_case(account))
+    }
+
     /// Where the client keeps the credentials it signs itself back in with.
     ///
     /// One entry per account it remembers, under a key derived from the
@@ -3733,7 +3780,10 @@ pub mod account {
             )
             .unwrap();
 
+            assert!(remembers_login(&root, "SOMEONE"));
+            assert!(!remembers_login(&root, "somebody"));
             sign_out(&root, &root, "someone");
+            assert!(!remembers_login(&root, "someone"));
 
             let registry = vdf::parse(&std::fs::read_to_string(root.join("registry.vdf")).unwrap());
             assert_eq!(registry.string(&AUTO_LOGIN_USER), Some(""));
@@ -5893,8 +5943,15 @@ mod tests {
         // moment later. See [`crate::AStateDirectoryOfItsOwn`].
         let _state = crate::a_state_directory_of_its_own("first-run");
         let scratch = scratch("first-run");
-        let options = Options::in_home(&Where::Native(PathBuf::from("/usr/bin/steam")), &scratch);
+        let native = Where::Native(PathBuf::from("/usr/bin/steam"));
+        let options = Options::in_home(&native, &scratch);
         assert!(!options.root.exists(), "nothing has been run here");
+
+        let debian = Where::Native(PathBuf::from("/usr/games/steam"));
+        assert_eq!(
+            Options::in_home(&debian, &scratch).root,
+            scratch.join(".steam/debian-installation")
+        );
 
         assert_eq!(expose(&options), Ok(true), "the marker had to be made");
         assert!(options.root.is_dir(), "and the directory to put it in");

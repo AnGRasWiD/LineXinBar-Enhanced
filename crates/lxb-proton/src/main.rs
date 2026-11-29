@@ -1007,7 +1007,7 @@ fn run_fetch(out: &mut impl Write, steam: &Steam, paths: &Paths) -> bool {
             Ok(digest) => digest,
             Err(why) => return failed(out, why),
         };
-        step(out, Stage::Proton, Some(0.0), &release.tag);
+        step(out, Stage::Proton, None, &release.tag);
         let archive = match fetch::download(
             &release.download,
             &paths.downloads(),
@@ -1057,7 +1057,7 @@ fn run_fetch(out: &mut impl Write, steam: &Steam, paths: &Paths) -> bool {
         Ok(digest) => digest,
         Err(why) => return failed(out, why),
     };
-    step(out, Stage::Runtime, Some(0.0), suite.name);
+    step(out, Stage::Runtime, None, suite.name);
     let archive = match fetch::download(
         &suite.archive_url(),
         &paths.downloads(),
