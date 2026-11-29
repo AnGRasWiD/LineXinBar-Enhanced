@@ -1735,6 +1735,9 @@ fn main() -> anyhow::Result<()> {
         joining: None,
         volume: volume::Overlay::default(),
         steam,
+        steam_parental_pin: None,
+        steam_parental_pending: VecDeque::new(),
+        steam_parental_retry: None,
         download_on_the_card: None,
         launch_question: None,
         launch_questions_waiting: VecDeque::new(),
@@ -1774,6 +1777,10 @@ fn main() -> anyhow::Result<()> {
         retroarch_bios: None,
         retroarch_walk: None,
         keeping_picture: None,
+        other_steam: None,
+        steam_handover: None,
+        steam_start: None,
+        closing_other_steam: None,
         picking: None,
         retroarch_defaults: false,
         retroarch_bios_play: None,
@@ -2124,6 +2131,7 @@ fn main() -> anyhow::Result<()> {
         // the disk is done.
         shell.advance_transfer();
         shell.advance_kept_picture();
+        shell.advance_closing_other_steam();
         shell.sync_picture_picker();
         // The same again for an authorisation this session has been asked to
         // prove: `polkitd` asks on a thread of its own, and polkit's PAM helper
@@ -5288,6 +5296,9 @@ struct Shell {
     /// the reason the walk over the user's files is one: nothing that waits on
     /// a network may happen on the thread that draws.
     steam: steam::Steam,
+    steam_parental_pin: Option<(u32, secret::Secret)>,
+    steam_parental_pending: VecDeque<u32>,
+    steam_parental_retry: Option<u32>,
     /// Which game the download card in the corner of the guide is about, as of
     /// the last pass — so that its *going* can be noticed.
     ///
@@ -5477,6 +5488,10 @@ struct Shell {
     retroarch_walk: Option<(Walk, Instant)>,
     /// A picture somebody chose for one of their games, being copied in.
     keeping_picture: Option<Kept>,
+    other_steam: Option<(SteamRetry, Option<lxb_steam::client::OtherSession>)>,
+    steam_handover: Option<(u32, lxb_steam::Doing)>,
+    steam_start: Option<(u64, u32)>,
+    closing_other_steam: Option<ClosingOtherSteam>,
     /// The game a picture is being chosen for, while the walk is open.
     ///
     /// The row it hangs off is built from this — see
@@ -9402,7 +9417,8 @@ impl Shell {
     /// all the same, because theirs are the letters that must never go anywhere
     /// else.
     fn type_into_shell(&mut self, stroke: keyboard::Stroke) -> bool {
-        self.type_into_password(stroke)
+        self.type_into_steam_parental_pin(stroke)
+            || self.type_into_password(stroke)
             || self.type_into_authentication(stroke)
             || self.type_into_network(stroke)
             || self.type_into_pairing(stroke)
@@ -9458,6 +9474,7 @@ impl Shell {
             || self.typing.is_some()
             || self.compressing.is_some()
             || self.steam.password_wanted()
+            || self.steam_parental_pin.is_some()
     }
 
     /// Whether the cursor is standing in a search field that is being typed
@@ -10285,6 +10302,20 @@ impl Shell {
                     return;
                 }
                 if let Some(setting) = chosen {
+                    if let settings::Setting::RevealPrivateSettings(option, reveal) = setting {
+                        if reveal {
+                            self.confirm_privacy_visibility(option, false);
+                        } else {
+                            self.show_private_settings(option, false);
+                        }
+                        return;
+                    }
+                    if let settings::Setting::Privacy(option, true) = setting {
+                        if !settings::privacy_visible(option) {
+                            self.confirm_privacy_visibility(option, true);
+                            return;
+                        }
+                    }
                     if let settings::Setting::Update(action) = setting {
                         self.close_dialog();
                         self.updates.press(action);
@@ -10375,6 +10406,9 @@ impl Shell {
                     // the switch was thrown and does none of that. It rebuilds
                     // the settings column itself, so it is not in the list
                     // below.
+                    if let settings::Setting::Privacy(_, _) = setting {
+                        self.apply_privacy_settings();
+                    }
                     if let settings::Setting::Steam(value) = setting {
                         self.carry_out_steam(value);
                     }
@@ -11990,6 +12024,9 @@ impl Shell {
     /// see [`Shell::the_announcements_are_read`], which is why three messages
     /// from one person do not leave two stale rows behind the first press.
     fn go_to_the_conversation(&mut self, id: u32) {
+        if !settings::show_steam_friends() {
+            return;
+        }
         // Looked up now rather than carried in the command, for the reason the
         // key of an action is: the list stands for as long as the panel does,
         // and this announcement may have been cleared out from under it — by
@@ -12053,6 +12090,9 @@ impl Shell {
     /// whether it made the sound of a screen arriving — see
     /// [`Shell::go_to_the_conversation`], the one press that has to know.
     fn open_friends(&mut self) -> bool {
+        if !settings::show_steam_friends() {
+            return false;
+        }
         if let Some((_, height)) = self.focused_size() {
             self.friends.fits(ui::friends_rows_that_fit(height));
         }
@@ -12308,6 +12348,9 @@ impl Shell {
     /// deliberately *not* one of these: that is a list that is on its way, and
     /// the panel says so where an empty list is drawn.
     fn why_there_are_no_friends(&self) -> Option<&'static str> {
+        if !settings::show_steam_friends() {
+            return Some(crate::i18n::text("privacy-hidden"));
+        }
         if !settings::steam_integration() {
             return Some(crate::i18n::text(
                 "shell-steam-is-switched-off-in-settings-games-steam",
@@ -13067,10 +13110,18 @@ impl Shell {
         if self.friends.is_open() && self.friends.talking_to() == Some(from) {
             return;
         }
-        let (name, picture) = self.who_it_is_from(from);
-        let asleep =
-            !self.panels.is_empty() && self.panels.iter().all(|panel| panel.is_rested(now));
-        let body = what_a_message_may_say(body, asleep);
+        let (name, body, picture) = if settings::privacy_visible(settings::PrivacyOption::SteamMessages) {
+            let (name, picture) = self.who_it_is_from(from);
+            let asleep =
+                !self.panels.is_empty() && self.panels.iter().all(|panel| panel.is_rested(now));
+            (name, what_a_message_may_say(body, asleep), picture)
+        } else {
+            (
+                "Steam".to_string(),
+                crate::i18n::text("privacy-steam-message-received").to_string(),
+                icons::STEAM.to_string(),
+            )
+        };
         let (id, raised) = self.notifications.announce_message(&name, &body, &picture);
         // And who it was from, kept beside the list so the row can be pressed
         // to go there. Filed whether or not a bubble went up: do-not-disturb
@@ -13148,9 +13199,17 @@ impl Shell {
         let Some(invite) = self.steam.invite(from, id).cloned() else {
             return;
         };
-        let game = self.what_the_game_is_called(&invite);
-        let (name, picture) = self.who_it_is_from(from);
-        let body = crate::message!("steam-invited-you-to-play", "game" => game);
+        let (name, body, picture) = if settings::privacy_visible(settings::PrivacyOption::SteamMessages) {
+            let game = self.what_the_game_is_called(&invite);
+            let (name, picture) = self.who_it_is_from(from);
+            (name, crate::message!("steam-invited-you-to-play", "game" => game), picture)
+        } else {
+            (
+                "Steam".to_string(),
+                crate::i18n::text("privacy-steam-invitation-received").to_string(),
+                icons::STEAM.to_string(),
+            )
+        };
         let (at, raised) = self.notifications.announce_message(&name, &body, &picture);
         self.announced_invites.insert(at, (from, id));
         if raised {
@@ -19639,6 +19698,20 @@ impl Shell {
     /// the rectangle of the control that was pressed, which is what anything
     /// this opens grows out of.
     fn carry_out(&mut self, command: menu::Command, from: [f32; 4]) {
+        if matches!(
+            command,
+            menu::Command::SteamInstallInto { .. }
+                | menu::Command::SteamAcceptAgreement(_)
+                | menu::Command::SteamStopInstalling(_)
+                | menu::Command::SteamUninstallNow(_)
+                | menu::Command::SteamMoveInto { .. }
+                | menu::Command::SteamCancelMove
+                | menu::Command::SteamRemoveLibraryNow
+                | menu::Command::SteamRunUnder { .. }
+        ) && self.check_other_steam(move |shell| shell.carry_out(command, from))
+        {
+            return;
+        }
         match command {
             menu::Command::UpdateCancelCheck => {
                 self.updates.cancel_check();
@@ -20254,10 +20327,18 @@ impl Shell {
             menu::Command::SteamPlayAgain(app_id) => self.play_steam_game_again(app_id, false),
             menu::Command::SteamMoveClientHere(app_id) => self.move_steam_here(app_id),
             menu::Command::SteamInstall(app_id) => self.install_steam_game(app_id),
+            menu::Command::SteamCloseOtherSession(force) => self.close_other_steam(force),
+            menu::Command::RevealPrivateSettings(option) => self.show_private_settings(option, true),
+            menu::Command::ShowPrivacyOption(option) => {
+                self.close_dialog();
+                settings::apply(settings::Setting::Privacy(option, true));
+                self.apply_privacy_settings();
+            }
             menu::Command::SteamStopInstalling(app_id) => self.steam.stop_installing(app_id),
             menu::Command::SteamInstallWithSteam(app_id) => {
                 self.steam_hand_over(app_id, lxb_steam::Doing::Install)
             }
+            menu::Command::SteamParentalPinSubmit => self.submit_steam_parental_pin(),
             menu::Command::SteamAcceptAgreement(app_id) => self.accept_the_agreement(app_id),
             menu::Command::SteamInstallInto { app_id, library } => {
                 self.install_into(app_id, library)
@@ -21689,6 +21770,11 @@ impl Shell {
     /// too, and answering is idempotent — the row that dismisses the panel has
     /// usually answered already.
     fn close_dialog(&mut self) -> bool {
+        if self.steam_parental_pin.take().is_some() {
+            self.osk.close();
+            self.steam_parental_pending.clear();
+            self.steam_parental_retry = None;
+        }
         self.updates.hide();
         self.app_facts = None;
         self.removal_plan = None;
@@ -22469,6 +22555,7 @@ impl Shell {
     /// not a failure and does not read as one — nothing was done, and what to
     /// do about it is on the panel a game press puts up.
     fn steam_would_not_take_it(&mut self, refused: &lxb_steam::Refused) {
+        let action = self.steam_handover.take();
         // The loading screen on that press first, so the panel that says why
         // is not put up behind it. See [`Self::begin_valves_client_splash`].
         if let Some((_, splash)) = self.the_client_splash() {
@@ -22478,7 +22565,18 @@ impl Shell {
         }
         match refused {
             lxb_steam::Refused::Failed(why) => self.say_steam_would_not(why),
-            lxb_steam::Refused::SomebodyElses(why) => self.say_steam_is_elsewhere(why),
+            lxb_steam::Refused::SomebodyElses(why) => {
+                if why.another_session {
+                    if let Some((app_id, doing)) = action {
+                        self.prompt_to_close_other_steam(
+                            Box::new(move |shell| shell.steam_hand_over(app_id, doing)),
+                            lxb_steam::client::OtherSession::find(),
+                        );
+                        return;
+                    }
+                }
+                self.say_steam_is_elsewhere(why);
+            }
         }
     }
 
@@ -22541,9 +22639,188 @@ impl Shell {
     /// on "Ask every time", and wherever the one it names cannot take the game
     /// — asked on the shell's own panel once Steam has said how big it is. See
     /// [`Shell::offer_the_libraries`].
+    fn show_steam_parental_pin(&mut self, rejected: bool) {
+        let lines = vec![
+            dialog::Line::Heading(crate::i18n::text("steam-parental-pin-title").into()),
+            dialog::Line::Note(if rejected {
+                crate::i18n::text("steam-parental-pin-rejected").into()
+            } else {
+                crate::i18n::text("steam-parental-pin-prompt").into()
+            }),
+            dialog::Line::field(crate::i18n::text("steam-parental-pin-label"), "––––"),
+            dialog::Line::Rule,
+        ];
+        let rows = vec![
+            menu::Entry::new(
+                menu::Command::SteamParentalPinSubmit,
+                crate::i18n::text("steam-parental-pin-submit"),
+            ),
+            menu::Entry::new(menu::Command::Dismiss, crate::i18n::text("shell-cancel")),
+        ];
+        let from = self.dialog_origin();
+        self.dialog.ask(from, Some(icons::STEAM.to_string()), lines, rows, 0);
+        self.osk.open_here();
+        self.sync_surface_state();
+        self.needs_redraw = true;
+    }
+
+    fn type_into_steam_parental_pin(&mut self, stroke: keyboard::Stroke) -> bool {
+        let Some((_, pin)) = self.steam_parental_pin.as_mut() else {
+            return false;
+        };
+        match stroke {
+            keyboard::Stroke::Char(digit) if digit.is_ascii_digit() && pin.typed() < 4 => {
+                pin.push(digit);
+            }
+            keyboard::Stroke::BACKSPACE => pin.pop(),
+            keyboard::Stroke::ENTER => {
+                self.submit_steam_parental_pin();
+                return true;
+            }
+            keyboard::Stroke::ESCAPE => {
+                self.close_dialog();
+                self.sync_surface_state();
+                self.needs_redraw = true;
+                return true;
+            }
+            _ => return true,
+        }
+        let entered = pin.typed();
+        let mut lines = self.dialog.lines().to_vec();
+        if let Some(dialog::Line::Field { value, .. }) = lines.get_mut(2) {
+            *value = format!("{}{}", "•".repeat(entered), "–".repeat(4 - entered));
+        }
+        self.dialog.say(lines);
+        self.needs_redraw = true;
+        true
+    }
+
+    fn submit_steam_parental_pin(&mut self) {
+        let Some((app_id, secret)) = self.steam_parental_pin.as_ref() else {
+            return;
+        };
+        if secret.typed() != 4 {
+            self.osk.open_here();
+            self.sync_surface_state();
+            return;
+        }
+        let app_id = *app_id;
+        let mut pin = lxb_steam::Password::default();
+        let written = secret.hand_to(&mut pin).is_ok();
+        self.steam_parental_pin = None;
+        self.osk.close();
+        self.close_dialog();
+        self.sync_surface_state();
+        self.needs_redraw = true;
+        if written {
+            self.steam_parental_retry = Some(app_id);
+            self.steam.install_with_parental_pin(app_id, pin);
+        }
+    }
+
     fn install_steam_game(&mut self, app_id: u32) {
+        if self.check_other_steam(move |shell| shell.install_steam_game(app_id)) {
+            return;
+        }
         tracing::info!(app_id, "asking Valve's client to fetch a game");
         self.steam.install(app_id, steam::place_from_the_settings());
+    }
+
+    fn check_other_steam(&mut self, retry: impl FnOnce(&mut Shell) + 'static) -> bool {
+        if self.closing_other_steam.is_some() {
+            return true;
+        }
+        let Some(client) = lxb_steam::client::OtherSession::find() else {
+            return false;
+        };
+        self.prompt_to_close_other_steam(Box::new(retry), Some(client));
+        true
+    }
+
+    fn prompt_to_close_other_steam(
+        &mut self,
+        retry: SteamRetry,
+        client: Option<lxb_steam::client::OtherSession>,
+    ) {
+        if self.closing_other_steam.is_none() {
+            self.other_steam = Some((retry, client));
+            self.offer_to_close_other_steam(false);
+        }
+    }
+
+    fn offer_to_close_other_steam(&mut self, force: bool) {
+        use crate::i18n::text;
+        let (question, button) = if force {
+            ("steam-force-close-other-session-question", "steam-force-close-other-session")
+        } else {
+            ("steam-close-other-session-question", "steam-close-other-session")
+        };
+        let from = self.dialog_origin();
+        self.dialog.ask(
+            from,
+            Some(icons::STEAM.to_string()),
+            vec![
+                dialog::Line::Heading(text(question).to_string()),
+                dialog::Line::Note(text(if force {
+                    "steam-other-session-still-running"
+                } else {
+                    "steam-other-session-running"
+                }).to_string()),
+                dialog::Line::Note(text("steam-other-session-interrupts-work").to_string()),
+                dialog::Line::Rule,
+            ],
+            vec![
+                menu::Entry::new(menu::Command::SteamCloseOtherSession(force), text(button)),
+                menu::Entry::new(menu::Command::Dismiss, text("shell-not-now")),
+            ],
+            1,
+        );
+        self.needs_redraw = true;
+    }
+
+    fn close_other_steam(&mut self, force: bool) {
+        let Some((retry, client)) = self.other_steam.take() else {
+            return;
+        };
+        let Some(client) = client else {
+            self.say_steam_would_not(crate::i18n::text("steam-other-session-target-unavailable"));
+            return;
+        };
+        let (send, answer) = std::sync::mpsc::channel();
+        match std::thread::Builder::new().name("lxb-close-other-steam".into()).spawn(move || {
+            let outcome = client.close(force);
+            let _ = send.send((client, outcome));
+        }) {
+            Ok(_) => {
+                self.closing_other_steam = Some(ClosingOtherSteam { retry, force, answer });
+            }
+            Err(why) => self.say_steam_would_not(&why.to_string()),
+        }
+    }
+
+    fn advance_closing_other_steam(&mut self) {
+        use lxb_steam::client::OtherSessionClose;
+        use std::sync::mpsc::TryRecvError;
+        let Some(pending) = self.closing_other_steam.as_ref() else {
+            return;
+        };
+        let answer = match pending.answer.try_recv() {
+            Ok(answer) => Some(answer),
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => None,
+        };
+        let Some(ClosingOtherSteam { retry, force, .. }) = self.closing_other_steam.take() else {
+            return;
+        };
+        match answer {
+            Some((_, Ok(OtherSessionClose::Closed))) => retry(self),
+            Some((client, Ok(OtherSessionClose::StillRunning))) if !force => {
+                self.other_steam = Some((retry, Some(client)));
+                self.offer_to_close_other_steam(true);
+            }
+            Some((_, Err(why))) => self.say_steam_would_not(&why.to_string()),
+            _ => self.say_steam_would_not(crate::i18n::text("steam-other-session-still-running")),
+        }
     }
 
     /// Take one game off the disk, having asked first.
@@ -23048,6 +23325,9 @@ impl Shell {
     /// a promise that fails has to say so. See
     /// [`Self::late_word_from_the_client`], which is what says it.
     fn start_steam_because_it_is_needed(&mut self, app_id: u32) {
+        if self.check_other_steam(move |shell| shell.start_steam_because_it_is_needed(app_id)) {
+            return;
+        }
         tracing::info!(app_id, "starting Valve's client, which a press needs");
         // Written down before the ask, because it is what closes the client
         // again: this session started a Steam it was told not to leave running,
@@ -23060,6 +23340,7 @@ impl Shell {
         // be this one's when it lands a minute later.
         let request = self.steam.wake_client();
         self.awaiting_steam.steam_was_promised(request);
+        self.steam_start = Some((request, app_id));
     }
 
     /// Whether Valve's client may be seen, and why it may.
@@ -24117,6 +24398,18 @@ impl Shell {
         take_over: bool,
         joining: Option<lxb_steam::chat::Invite>,
     ) {
+        if self.closing_other_steam.is_some() {
+            return;
+        }
+        if let Some(client) = lxb_steam::client::OtherSession::find() {
+            self.prompt_to_close_other_steam(
+                Box::new(move |shell| {
+                    shell.begin_steam_launch_joining(app_id, name, from, false, joining);
+                }),
+                Some(client),
+            );
+            return;
+        }
         // The press is answered on the screen straight away, exactly as any
         // other launch is. There is no process to watch and there will not be
         // one — the game is the client's child, not ours — so the splash waits
@@ -24252,10 +24545,30 @@ impl Shell {
             lxb_steam::ClientReport::SomebodyElses(why) => {
                 let waiting = match self.awaiting_steam.answered(request) {
                     steam::Answer::Waiting(waiting) => waiting,
+                    steam::Answer::NoGame(steam::NoGame::SteamWasPromised) if why.another_session => {
+                        if let Some((_, app_id)) = self.steam_start.take_if(|(id, _)| *id == request) {
+                            self.prompt_to_close_other_steam(
+                                Box::new(move |shell| shell.start_steam_because_it_is_needed(app_id)),
+                                lxb_steam::client::OtherSession::find(),
+                            );
+                        } else {
+                            self.say_steam_is_elsewhere(&why);
+                        }
+                        return;
+                    }
                     nobody => return self.late_word_from_the_client(&why.to_string(), nobody),
                 };
                 self.end_launch(waiting.display);
-                self.offer_to_move_steam_here(&waiting, &why);
+                if why.another_session {
+                    self.prompt_to_close_other_steam(
+                        Box::new(move |shell| shell.begin_steam_launch_joining(
+                            waiting.app_id, waiting.name, waiting.from, false, waiting.joining,
+                        )),
+                        lxb_steam::client::OtherSession::find(),
+                    );
+                } else {
+                    self.offer_to_move_steam_here(&waiting, &why);
+                }
             }
         }
     }
@@ -25162,8 +25475,9 @@ impl Shell {
         let account = self
             .steam
             .account()
-            .map(str::to_string)
-            .unwrap_or_else(|| "Steam".to_string());
+            .filter(|_| settings::show_game_account_names())
+            .unwrap_or("Steam")
+            .to_string();
         let mut lines = vec![
             dialog::Line::Heading(account),
             dialog::Line::Note(
@@ -25501,6 +25815,7 @@ impl Shell {
         // window for it. See `Shell::steam_hand_over`, where the press is made
         // and where the reason sight waits until now is written down.
         if let Some(handed) = changed.handed_over {
+            self.steam_handover = None;
             self.show_steam_for(handed);
             // And the loading screen on that press moves on to its second
             // wait: the client is up, and what is left is the window. The
@@ -25539,6 +25854,8 @@ impl Shell {
         // was on — and every conversation goes with it. The store has already
         // thrown its half away; this is the panel's.
         if changed.account {
+            self.steam_parental_pending.clear();
+            self.steam_parental_retry = None;
             self.friends.start_again();
             // And what was announced about those conversations. A row that
             // says somebody wrote is a row that goes to what they wrote, and
@@ -30650,6 +30967,17 @@ impl Shell {
     /// [`Shell::a_download_ended`].
     fn steam_ended(&mut self, answer: steam::Ended) {
         let (app_id, lines, rows) = match answer {
+            steam::Ended::InstallAccepted { app_id } => {
+                if self.steam_parental_retry == Some(app_id) {
+                    self.steam_parental_pending.retain(|id| *id != app_id);
+                    self.steam_parental_retry = self.steam_parental_pending.front().copied();
+                    if let Some(next) = self.steam_parental_retry {
+                        let place = self.steam.place(next).unwrap_or_else(steam::place_from_the_settings);
+                        self.steam.install(next, place);
+                    }
+                }
+                return;
+            }
             steam::Ended::Done { .. } | steam::Ended::Removed { .. } => {
                 tracing::info!(?answer, "a game finished moving");
                 return;
@@ -30682,6 +31010,25 @@ impl Shell {
                     "this game is to go into a library somebody chooses"
                 );
                 self.offer_the_libraries(app_id, choice);
+                return;
+            }
+            steam::Ended::Failed {
+                app_id,
+                why: lxb_steam::Stopped::Asks(what),
+            } if matches!(
+                what.as_str(),
+                lxb_steam::webui::PARENTAL_PIN | lxb_steam::webui::PARENTAL_PIN_REJECTED
+            ) => {
+                if !self.steam_parental_pending.contains(&app_id) {
+                    self.steam_parental_pending.push_back(app_id);
+                }
+                if self.steam_parental_retry == Some(app_id) {
+                    self.steam_parental_retry = None;
+                }
+                if self.steam_parental_pin.is_none() && self.steam_parental_retry.is_none() {
+                    self.steam_parental_pin = Some((app_id, secret::Secret::default()));
+                    self.show_steam_parental_pin(what == lxb_steam::webui::PARENTAL_PIN_REJECTED);
+                }
                 return;
             }
             // Nothing went wrong: the game wants something answered that only
@@ -30751,8 +31098,24 @@ impl Shell {
             }
             steam::Ended::Failed {
                 app_id,
+                why: lxb_steam::Stopped::OtherSession(_),
+            } => {
+                if self.closing_other_steam.is_none() {
+                    self.prompt_to_close_other_steam(
+                        Box::new(move |shell| shell.install_steam_game(app_id)),
+                        lxb_steam::client::OtherSession::find(),
+                    );
+                }
+                return;
+            }
+            steam::Ended::Failed {
+                app_id,
                 why: lxb_steam::Stopped::Failed(why),
             } => {
+                if self.steam_parental_retry == Some(app_id) {
+                    self.steam_parental_pending.retain(|id| *id != app_id);
+                    self.steam_parental_retry = None;
+                }
                 tracing::warn!(app_id, %why, "a download did not finish");
                 (
                     app_id,
@@ -31013,11 +31376,15 @@ impl Shell {
         // instant. What it is not the same instant as is the press that has to
         // sign a client in first, and those seconds are exactly the ones during
         // which the client has a login window up.
+        if self.check_other_steam(move |shell| shell.steam_hand_over(app_id, doing)) {
+            return;
+        }
         if let Err(why) = self.steam.tell(app_id, doing) {
             tracing::warn!(%name, %why, "Steam would not take that");
             self.say_no_steam_client(&name);
             return;
         }
+        self.steam_handover = Some((app_id, doing));
         self.begin_valves_client_splash(doing);
     }
 
@@ -38229,7 +38596,11 @@ impl Shell {
             from,
             Some(icons::SETTING_WIFI.to_string()),
             vec![
-                dialog::Line::Heading(ssid.to_string()),
+                dialog::Line::Heading(if settings::privacy_visible(settings::PrivacyOption::Network) {
+                    ssid.to_string()
+                } else {
+                    crate::i18n::text("shell-network").to_string()
+                }),
                 dialog::Line::Note(if retry {
                     crate::i18n::text("shell-that-password-was-not-accepted-try-again").to_string()
                 } else {
@@ -38654,7 +39025,100 @@ impl Shell {
         self.windows_removing = false;
     }
 
+    fn confirm_privacy_visibility(&mut self, option: settings::PrivacyOption, save: bool) {
+        use crate::i18n::text;
+        use settings::PrivacyOption;
+        let question = match option {
+            PrivacyOption::All => "privacy-reveal-all-question",
+            PrivacyOption::AccountNames => "privacy-reveal-accounts-question",
+            PrivacyOption::SteamFriends => "privacy-reveal-friends-question",
+            PrivacyOption::SteamMessages => "privacy-reveal-notifications-question",
+            PrivacyOption::Location => "privacy-reveal-location-question",
+            PrivacyOption::Network => "privacy-reveal-network-question",
+            PrivacyOption::Bluetooth => "privacy-reveal-bluetooth-question",
+        };
+        let (action, note) = if save {
+            (menu::Command::ShowPrivacyOption(option), "privacy-reveal-saved")
+        } else {
+            (menu::Command::RevealPrivateSettings(option), "privacy-reveal-session")
+        };
+        let from = self.dialog_origin();
+        self.dialog.ask(
+            from,
+            Some(icons::SETTING_INFO.to_string()),
+            vec![
+                dialog::Line::Heading(text(question).to_string()),
+                dialog::Line::Note(text(note).to_string()),
+                dialog::Line::Rule,
+            ],
+            vec![
+                menu::Entry::new(menu::Command::Dismiss, text("shell-not-now")),
+                menu::Entry::new(action, text("shell-yes")),
+            ],
+            0,
+        );
+        self.needs_redraw = true;
+    }
+
+    fn show_private_settings(&mut self, option: settings::PrivacyOption, reveal: bool) {
+        self.close_dialog();
+        settings::reveal_private_settings(option, reveal);
+        self.rebuild_settings();
+        self.sync_surface_state();
+        self.needs_redraw = true;
+    }
+
+    fn apply_privacy_settings(&mut self) {
+        use settings::PrivacyOption;
+
+        if !settings::show_steam_friends() {
+            self.close_friends_quietly();
+        }
+        if !settings::privacy_visible(PrivacyOption::SteamMessages) {
+            for id in self.announced_messages.keys().copied() {
+                self.notifications.redact_message(
+                    id,
+                    "Steam",
+                    crate::i18n::text("privacy-steam-message-received"),
+                    icons::STEAM,
+                );
+            }
+            for id in self.announced_invites.keys().copied() {
+                self.notifications.redact_message(
+                    id,
+                    "Steam",
+                    crate::i18n::text("privacy-steam-invitation-received"),
+                    icons::STEAM,
+                );
+            }
+            self.sync_notification_panel();
+        }
+        if settings::steam_integration() {
+            let shifted = apps::offer_steam(
+                &mut self.lattice.categories,
+                self.steam.account().map(str::to_owned),
+                self.steam.standing(),
+            );
+            self.absorb(shifted);
+        }
+        if settings::epic_integration() {
+            self.rebuild_heroic();
+        }
+        self.rebuild_settings();
+        self.sync_surface_state();
+        self.needs_redraw = true;
+    }
+
     fn carry_out_steam(&mut self, value: settings::SteamValue) {
+        if matches!(
+            value,
+            settings::SteamValue::OtherTitles(_)
+                | settings::SteamValue::AddLibrary(_)
+                | settings::SteamValue::RepairLibrary(_)
+        ) && self.check_other_steam(move |shell| shell.carry_out_steam(value))
+        {
+            return;
+        }
         match value {
             settings::SteamValue::Integration(on) => self.steam_integration_changed(on),
             // What this changes is what happens as a session comes up, and one
@@ -38910,6 +39374,34 @@ impl Shell {
         self.ask_about_pairing(wanted.as_ref());
         self.bluetooth_wanted = wanted;
         self.announce_pairings();
+        self.announce_bluetooth_power_failures();
+    }
+
+    fn announce_bluetooth_power_failures(&mut self) {
+        use bluetooth::PowerFailure;
+        let failures = self.bt.power_failures();
+        if failures.is_empty() {
+            return;
+        }
+        let mut raised = false;
+        for failure in failures {
+            let reason = match failure {
+                PowerFailure::HardwareBlocked => "bluetooth-power-hardware-blocked",
+                PowerFailure::SoftwareBlocked => "bluetooth-power-software-blocked",
+                PowerFailure::Unavailable => "bluetooth-power-service-unavailable",
+                PowerFailure::Rejected => "bluetooth-power-rejected",
+            };
+            raised |= self.notifications.announce(
+                crate::i18n::text("bluetooth-power-on-failed"),
+                crate::i18n::text(reason),
+                icons::SETTING_BLUETOOTH,
+            );
+        }
+        if raised {
+            self.sounds.notified();
+        }
+        self.sync_notification_panel();
+        self.needs_redraw = true;
     }
 
     /// Notice the card's game going, and say so where it has finished.
@@ -39034,7 +39526,7 @@ impl Shell {
     /// that made the switch not mean anything.
     fn announce_pairings(&mut self) {
         let endings = self.bt.endings();
-        if endings.is_empty() {
+        if endings.is_empty() || !settings::privacy_visible(settings::PrivacyOption::Bluetooth) {
             return;
         }
         let mut raised = false;
@@ -39087,7 +39579,7 @@ impl Shell {
                     startup = ?settings::bluetooth_startup(),
                     "putting Bluetooth where this session should find it"
                 );
-                self.bt.set_power(&controller.path, wanted);
+                self.bt.set_power(&controller.path, wanted, false);
             }
             return;
         }
@@ -39204,7 +39696,13 @@ impl Shell {
         let Some(pairing) = self.pairing.as_ref() else {
             return Vec::new();
         };
-        let mut lines = vec![dialog::Line::Heading(pairing.name.clone())];
+        let mut lines = vec![dialog::Line::Heading(
+            if settings::privacy_visible(settings::PrivacyOption::Bluetooth) {
+                pairing.name.clone()
+            } else {
+                crate::i18n::text("privacy-bluetooth").to_string()
+            },
+        )];
         match &pairing.question {
             bluetooth::Question::Confirm { code } => {
                 lines.push(dialog::Line::Note(
@@ -39390,7 +39888,7 @@ impl Shell {
     /// pressed, and none of these is a thing this shell does itself.
     fn carry_out_bluetooth(&mut self, value: settings::BluetoothValue) {
         match value {
-            settings::BluetoothValue::Power { controller, on } => self.bt.set_power(controller, on),
+            settings::BluetoothValue::Power { controller, on } => self.bt.set_power(controller, on, true),
             settings::BluetoothValue::Connect { device } => self.bt.connect(device),
             settings::BluetoothValue::Disconnect { device } => self.bt.disconnect(device),
             settings::BluetoothValue::Forget { device } => self.bt.forget(device),
@@ -43222,6 +43720,17 @@ struct Chosen {
     rom: PathBuf,
     console: String,
     piece: retroarch::Piece,
+}
+
+type SteamRetry = Box<dyn FnOnce(&mut Shell)>;
+
+struct ClosingOtherSteam {
+    retry: SteamRetry,
+    force: bool,
+    answer: std::sync::mpsc::Receiver<(
+        lxb_steam::client::OtherSession,
+        std::io::Result<lxb_steam::client::OtherSessionClose>,
+    )>,
 }
 
 /// A chosen picture being copied in, and the game it is for.
