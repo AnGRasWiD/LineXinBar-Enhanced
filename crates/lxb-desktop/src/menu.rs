@@ -1023,6 +1023,7 @@ pub enum Command {
     /// answer to is what makes it allowed.
     SteamMoveClientHere(u32),
     SteamInstall(u32),
+    SteamCloseOtherSession(bool),
     RevealPrivateSettings(crate::settings::PrivacyOption),
     ShowPrivacyOption(crate::settings::PrivacyOption),
     /// Stop fetching one, and take away what had arrived. There is no
