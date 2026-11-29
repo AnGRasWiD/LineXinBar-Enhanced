@@ -257,6 +257,49 @@ a manifest that has drifted away from it. `./scripts/bump-version.sh 0.2.0`
 moves it, along with the two places that have to carry the number as a literal;
 [the packaging guide](packaging.md) says which and why.
 
+## Installing from source
+
+`scripts/install.sh` does the whole of the above by itself: it works out which
+distribution this is, installs the build dependencies that distribution needs,
+runs the packaging build, and installs what was built.
+
+```sh
+./scripts/install.sh
+```
+
+By default the build uses **sccache** (every crate it has built before is taken
+from its cache, so a rebuild compiles only what you changed), **mold** (a
+quicker linker) and every core of the machine. Pass `--no-layers` for a plain
+build without them, and `--build` to build the package without installing it:
+
+```sh
+./scripts/install.sh --no-layers
+./scripts/install.sh --build
+```
+
+It understands Debian and its derivatives (Ubuntu, Zorin, Mint …), Fedora and
+its derivatives (RHEL …), Arch and its derivatives (Manjaro, EndeavourOS …), and
+NixOS. On anything else it says so and stops. It needs `sudo` (or to be run as
+root) to install the dependencies and the package.
+
+On NixOS there is nothing for a package manager to do: the script builds the
+flake's package and then tells you to enable the module in your configuration,
+which is how NixOS installs it:
+
+```nix
+{
+  imports = [ inputs.linexinbar.nixosModules.default ];
+  programs.linexinbar.enable = true;
+}
+```
+
+If you want the packages built and not installed — the same build, on its own —
+`packaging/build-with-layers.sh TARGET` runs it for one target (`debian`,
+`fedora`, `arch` or `nix`), with the same layers.
+
+The details of each distribution's packaging — the components, the dependency
+lists and the checks — are in [the packaging guide](packaging.md).
+
 ## Running
 
 ### Nested, for development
