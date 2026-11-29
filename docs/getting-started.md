@@ -297,6 +297,17 @@ If you want the packages built and not installed — the same build, on its own 
 `packaging/build-with-layers.sh TARGET` runs it for one target (`debian`,
 `fedora`, `arch` or `nix`), with the same layers.
 
+To remove an installed LineXinBar, `scripts/uninstall.sh` is the counterpart:
+it removes the packages `install.sh` installed, by the same distribution's
+package manager. Pass `--purge` to remove this user's settings as well. On
+NixOS it prints how to finish, since the shell is removed from the
+configuration there:
+
+```sh
+./scripts/uninstall.sh
+./scripts/uninstall.sh --purge
+```
+
 The details of each distribution's packaging — the components, the dependency
 lists and the checks — are in [the packaging guide](packaging.md).
 
