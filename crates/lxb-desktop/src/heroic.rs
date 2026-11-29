@@ -2390,7 +2390,11 @@ impl Heroic {
             }
             Found::Here { .. } => match &inner.account {
                 Some(name) => {
-                    let signed_in = crate::message!("steam-signed-in", "name" => name.as_str());
+                    let signed_in = if crate::settings::show_game_account_names() {
+                        crate::message!("steam-signed-in", "name" => name.as_str())
+                    } else {
+                        crate::i18n::text("steam-account-signed-in").to_string()
+                    };
                     if inner.offline {
                         format!("{} · {}", signed_in, crate::i18n::text("epic-no-connection"))
                     } else {

@@ -286,15 +286,17 @@ though the workspace's older `rust-version` declaration has not been changed.
 
 Build on Debian, Ubuntu, or another Debian-derived system with the development
 packages listed in [Getting started](getting-started.md#building) plus `dpkg-dev`
-and the PipeWire headers. On Debian 13 take Rust from `rustup` rather than
-`cargo`: the distribution's own is 1.85, older than the locked dependency graph
-allows.
+and the PipeWire headers. Debian 13 ships Rust 1.85, which is too old for the
+locked dependencies. Install the `rustup` package, then run
+`rustup default stable` as your regular user to install and select the stable
+toolchain, including `rustc` and `cargo`.
 
 ```sh
 sudo apt install dpkg-dev build-essential pkg-config clang rustup \
     libasound2-dev libgbm-dev libavcodec-dev libavformat-dev libavutil-dev \
     libswscale-dev libinput-dev libpipewire-0.3-dev libseat-dev libudev-dev \
     libxkbcommon-dev
+rustup default stable
 ./packaging/build.sh debian
 ```
 
@@ -311,6 +313,20 @@ compiles into `target/debian` rather than `target/` (or into
 shares the checkout never replaces the host's own binaries.
 Wayland, EGL and X11 libraries that the application opens dynamically are
 declared explicitly because ELF dependency scanning cannot see them.
+
+On Ubuntu-derived systems, `dpkg-shlibdeps` can report a `libc6` diversion for
+the dynamic loader during dependency scanning. The build uses the dependency
+metadata from the host's installed packages.
+
+If APT reports that its `_apt` user cannot access a package under your home
+directory, build into a temporary directory that `_apt` can traverse:
+
+```sh
+deb_dir=$(mktemp -d /tmp/linexinbar-debs.XXXXXX)
+chmod 755 "$deb_dir"
+./packaging/build.sh debian --output-dir "$deb_dir" &&
+    sudo apt install --reinstall "$deb_dir"/*.deb
+```
 
 `--allow-foreign-host` exists for package-structure testing only. A `.deb`
 built against another distribution's libc and libraries must not be deployed
