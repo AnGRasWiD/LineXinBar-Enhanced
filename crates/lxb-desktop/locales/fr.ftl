@@ -2299,6 +2299,11 @@ windows-keep-games-and-apps-in-this-folder = Ranger les nouveaux jeux et applica
 windows-run-inside-a-game = Lancer dans un jeu
 windows-which-game-to-run-it-in = Choisissez le jeu dans lequel le lancer
 
+bluetooth-power-on-failed = Impossible d’activer le Bluetooth
+bluetooth-power-hardware-blocked = Un interrupteur matériel bloque le Bluetooth.
+bluetooth-power-software-blocked = Le système bloque le Bluetooth. Débloquez-le et réessayez.
+bluetooth-power-service-unavailable = Le service Bluetooth est indisponible.
+bluetooth-power-rejected = Le service Bluetooth a rejeté la demande. Consultez le journal système.
 steam-parental-pin-title = Code PIN du contrôle parental Steam
 steam-parental-pin-prompt = Saisissez votre code PIN à quatre chiffres pour poursuivre l’installation.
 steam-parental-pin-rejected = Steam a refusé le code PIN. Saisissez-le à nouveau.
