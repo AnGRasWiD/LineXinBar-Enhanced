@@ -2361,6 +2361,11 @@ windows-keep-games-and-apps-in-this-folder = Trzymaj nowe gry i aplikacje w tym 
 windows-run-inside-a-game = Uruchom w grze
 windows-which-game-to-run-it-in = Wybierz grę, w której ma zostać uruchomione
 
+steam-parental-pin-title = PIN kontroli rodzicielskiej Steam
+steam-parental-pin-prompt = Wpisz czterocyfrowy PIN, aby kontynuować instalację.
+steam-parental-pin-rejected = Steam odrzucił PIN. Wpisz go ponownie.
+steam-parental-pin-submit = Odblokuj i zainstaluj
+steam-parental-pin-label = PIN
 steam-show-friends = Pokaż listę znajomych Steam
 steam-account-signed-in = Zalogowano
 privacy-page = Prywatność
