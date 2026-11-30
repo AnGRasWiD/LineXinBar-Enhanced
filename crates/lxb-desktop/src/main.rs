@@ -21011,13 +21011,22 @@ impl Shell {
             None => return,
         };
         let from = self.dialog_origin();
-        self.dialog.wait(
+        // A panel with a way out, on the same terms an install has one: a
+        // removal takes as long and is just as much something to walk away
+        // from, and the work is the worker's whether the panel is up or not.
+        self.dialog.ask(
             from,
             icon,
             vec![
                 dialog::Line::Heading(name),
                 dialog::Line::Note(note.to_string()),
+                dialog::Line::IndeterminateProgress,
             ],
+            vec![menu::Entry::new(
+                menu::Command::LauncherSetupInBackground,
+                crate::i18n::text("shell-carry-on-in-the-background"),
+            )],
+            0,
         );
     }
 
