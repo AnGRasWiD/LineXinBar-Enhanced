@@ -8317,7 +8317,10 @@ impl Shell {
             // gives when it decides which surface has to rise to the overlay
             // layer for this, so the two cannot disagree about where the
             // bubbles are.
-            if index == self.focused_panel && !self.notifications.toasts().is_empty() {
+            let (waiting, waiting_in) = self.notifications.overflow();
+            if index == self.focused_panel
+                && (!self.notifications.toasts().is_empty() || waiting_in > 0.0)
+            {
                 let cards: Vec<ui::ToastCard> = self
                     .notifications
                     .toasts()
@@ -8402,6 +8405,27 @@ impl Shell {
                 }
                 scene.quads.extend(over.quads);
                 scene.texts.extend(over.texts);
+                // And the badge under them that counts the ones waiting for a
+                // place, which flies in from the right as the first of them is
+                // put off and out again as the last is let in.
+                let mut badge = ui::Scene::default();
+                ui::push_toast_overflow(
+                    &mut badge,
+                    &cards,
+                    waiting,
+                    waiting_in,
+                    &Slots {
+                        gpu,
+                        art,
+                        avatars,
+                        drained,
+                    },
+                    width as f32,
+                    height as f32,
+                    backdrop_blur,
+                );
+                scene.quads.extend(badge.quads);
+                scene.texts.extend(badge.texts);
             }
 
             // The cards are live windows the compositor draws below this

@@ -14782,6 +14782,91 @@ fn toast_layout(cards: &[ToastCard], width: f32, height: f32) -> Vec<([f32; 4], 
     placed
 }
 
+/// Where the badge that counts the bubbles waiting for a place stands: a square
+/// below the last bubble, at the right edge on the same inset, with the
+/// bubbles' own gap between. `arrived` is how far in it has come, 0 off the
+/// right edge and 1 in place, on the same flight a bubble comes in on.
+///
+/// Below the stack so that it never covers a bubble, and in the same column so
+/// it reads as the next in the line they are standing in.
+pub fn toast_overflow_rect(
+    cards: &[ToastCard],
+    width: f32,
+    height: f32,
+    arrived: f32,
+) -> [f32; 4] {
+    let scale = guide_scale(height);
+    let inset = TOAST_INSET * scale;
+    let gap = TOAST_GAP * scale;
+    let side = TOAST_HEIGHT * scale * 0.5;
+    // Under the last of them, as it stands: a bubble on its way out is still
+    // counted for the room it holds, so the badge does not jump up the moment
+    // one begins to leave, but follows it as it gives the room back.
+    let below = toast_layout(cards, width, height)
+        .iter()
+        .zip(cards)
+        .map(|((rect, _), card)| {
+            let (_, _, slot) = toast_flight(card.stage, card.progress, 0.0);
+            rect[1] + rect[3] * slot.max(0.0)
+        })
+        .fold(toast_top(height) - gap, f32::max);
+    let travel = side + inset * 2.0;
+    let (offset, _, _) = toast_flight(
+        crate::notify::Stage::In,
+        arrived.clamp(0.0, 1.0),
+        travel,
+    );
+    [width - inset - side + offset, below + gap, side, side]
+}
+
+/// The badge itself, once there is something waiting: a plus and how many.
+pub fn push_toast_overflow(
+    scene: &mut Scene,
+    cards: &[ToastCard],
+    waiting: usize,
+    arrived: f32,
+    slots: &dyn SlotLookup,
+    width: f32,
+    height: f32,
+    behind: f32,
+) {
+    if waiting == 0 || arrived <= 0.0 {
+        return;
+    }
+    let scale = guide_scale(height);
+    let theme = theme();
+    let rect = toast_overflow_rect(cards, width, height, arrived);
+    let alpha = ease(arrived.clamp(0.0, 1.0));
+    scene.hide_text_behind(rect);
+    scene.quads.extend(sidebar_surface(rect, scale, behind, alpha));
+    let mark = rect[3] * 0.30;
+    scene.quads.push(icon_quad(
+        slots.glyph(icons::ADD),
+        Some(icons::ADD),
+        rect[0] + (rect[2] - mark) * 0.5,
+        rect[1] + rect[3] * 0.20,
+        mark,
+        alpha,
+        theme.glass_raised.a(0.5 * alpha),
+    ));
+    let size = 28.0 * scale;
+    scene.texts.push(Text {
+        content: waiting.to_string(),
+        x: rect[0],
+        y: rect[1] + rect[3] * 0.64 - size * 0.5,
+        size,
+        color: theme.text.a(0.97 * alpha),
+        bold: true,
+        max_width: rect[2],
+        align: TextAlign::Center,
+        clip: None,
+        halo: TOAST_HALO * alpha,
+        lines: 1,
+        cut: Cut::Tail,
+        mono: false,
+    });
+}
+
 /// How tall a bubble whose body takes `lines` is, in reference pixels.
 ///
 /// [`TOAST_HEIGHT`] for the one-line body every bubble had, and one leading

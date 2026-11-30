@@ -751,6 +751,20 @@ pub struct Center {
     /// list, and deliberately — a stack that reordered itself as things
     /// arrived would move the bubble somebody was part-way through reading.
     toasts: Vec<Toast>,
+    /// Bubbles that came while [`STACK`] were already standing, oldest first,
+    /// waiting for a place. They are not shown and not refused: each takes the
+    /// corner as one standing leaves it, so what is on screen is never more
+    /// than the corner can hold and nothing that arrived is lost.
+    waiting: Vec<Notification>,
+    /// The badge that says how many are waiting: when its flight began, how far
+    /// in it was then, and the count it is drawn for. The count is held here
+    /// and not read off `waiting` because the badge goes on being drawn, with
+    /// the number it had, while it flies out after the last one has come up.
+    overflow_at: Option<Instant>,
+    overflow_from: f32,
+    /// Where that flight is going: 1 while something waits, 0 once nothing does.
+    overflow_to: f32,
+    overflow_said: usize,
     /// Programs to be told, gathered here rather than sent from wherever the
     /// announcement was taken off the list: every path that removes one goes
     /// through this, so no route can forget to answer.
@@ -808,6 +822,11 @@ impl Default for Center {
         Self {
             list: Vec::new(),
             toasts: Vec::new(),
+            waiting: Vec::new(),
+            overflow_at: None,
+            overflow_from: 0.0,
+            overflow_to: 0.0,
+            overflow_said: 0,
             outbox: Vec::new(),
             invoked: Vec::new(),
             quiet: false,
@@ -854,6 +873,14 @@ impl Center {
         &self.list
     }
 
+    /// How many bubbles are waiting for a place in the corner. The badge says
+    /// it through [`Self::overflow`], which keeps the number it had while it
+    /// flies out; this is the plain count.
+    #[cfg(test)]
+    pub fn waiting(&self) -> usize {
+        self.waiting.len()
+    }
+
     pub fn toasts(&self) -> &[Toast] {
         &self.toasts
     }
@@ -890,6 +917,47 @@ impl Center {
         };
         let flight = crate::ui::ease(at.elapsed().as_secs_f32() / BADGE_FLIGHT);
         self.badge_from + (to - self.badge_from) * flight
+    }
+
+    /// How many bubbles are waiting for a place, and how far the badge that
+    /// says so has come in: 0 out of sight off the right edge, 1 in place.
+    ///
+    /// The count is the last one that was non-zero while the badge is leaving,
+    /// so it flies out saying what it said rather than going blank on the way.
+    pub fn overflow(&self) -> (usize, f32) {
+        let here = match self.overflow_at {
+            Some(at) => {
+                let flight = crate::ui::ease(at.elapsed().as_secs_f32() / FLY_IN);
+                self.overflow_from + (self.overflow_to - self.overflow_from) * flight
+            }
+            None => self.overflow_to,
+        };
+        (self.overflow_said, here)
+    }
+
+    /// Start the badge's flight from wherever it is now, when the answer to
+    /// "is anything waiting" has just changed.
+    fn overflow_changed(&mut self) {
+        let now = self.waiting.len();
+        let to = if now > 0 { 1.0 } else { 0.0 };
+        if now > 0 {
+            self.overflow_said = now;
+        }
+        // The same answer as before is not a new flight: a second one arriving
+        // while the badge is already coming in leaves it coming in, with the
+        // number moved on, and does not start it over from where it is.
+        if to == self.overflow_to {
+            return;
+        }
+        let (_, here) = self.overflow();
+        self.overflow_from = here;
+        self.overflow_to = to;
+        self.overflow_at = Some(Instant::now());
+    }
+
+    fn overflow_moving(&self) -> bool {
+        self.overflow_at
+            .is_some_and(|at| at.elapsed().as_secs_f32() < FLY_IN)
     }
 
     /// Whether it is still moving, which is what keeps the frames coming.
@@ -1173,23 +1241,15 @@ impl Center {
             return false;
         }
 
-        // The oldest bubble is pushed out to make room rather than the newest
-        // refused. What has just arrived is the thing the user has not seen.
-        //
-        // Counted over the ones that are *standing*, not over the list. A
-        // bubble on its way out is still drawn — see the sweep in
-        // [`Center::animate`] — and counting those as occupying the corner
-        // would send the whole stack away to make room for one arrival.
-        while self.standing() >= STACK {
-            match self
-                .toasts
-                .iter_mut()
-                .find(|toast| toast.stage != Stage::Out)
-            {
-                Some(oldest) => oldest.dismiss(),
-                // Nothing left standing to hurry along.
-                None => break,
-            }
+        // A bubble that comes while the corner is full waits for a place rather
+        // than pushing one out: what is standing was put there first and has
+        // its time, and a pile of arrivals would otherwise be a corner that
+        // never held still long enough to read. How many are waiting is said
+        // by the badge below the stack.
+        if self.standing() >= STACK {
+            self.waiting.push(notification);
+            self.overflow_changed();
+            return true;
         }
 
         self.toasts.push(Toast {
@@ -1266,10 +1326,31 @@ impl Center {
         });
         self.outbox.append(&mut expired);
 
+        // A place that has come free is taken by the one that has waited
+        // longest. After the sweep, so a bubble that has only just finished
+        // leaving makes room in the same pass and the corner is never an empty
+        // step between two.
+        while self.standing() < STACK && !self.waiting.is_empty() {
+            let next = self.waiting.remove(0);
+            // Gone from the list in the meantime means put away unseen: it has
+            // nothing left to say.
+            if !self.list.iter().any(|held| held.id == next.id) && !next.transient {
+                continue;
+            }
+            self.toasts.push(Toast {
+                id: next.id,
+                about: next,
+                since: Instant::now(),
+                stage: Stage::In,
+            });
+            moving = true;
+            self.overflow_changed();
+        }
+
         // The mark on the bell rides this too: it is a drawing that moves on
         // its own clock, and the frame loop asks this one question to know
         // whether the corner still needs frames.
-        moving || self.badge_moving() || self.toasts.len() != before
+        moving || self.badge_moving() || self.overflow_moving() || self.toasts.len() != before
     }
 
     /// Put one away because the user did. The bubble goes with it.
@@ -1287,6 +1368,8 @@ impl Center {
         for notification in self.list.drain(..) {
             self.outbox.push((notification.id, Closed::Dismissed));
         }
+        self.waiting.clear();
+        self.overflow_changed();
         for toast in &mut self.toasts {
             toast.dismiss();
         }
@@ -1321,6 +1404,11 @@ impl Center {
             unseen.remove(&id);
         });
         let mut touched = held.is_some();
+        let before = self.waiting.len();
+        self.waiting.retain(|waiting| waiting.id != id);
+        if self.waiting.len() != before {
+            self.overflow_changed();
+        }
         for toast in self.toasts.iter_mut().filter(|toast| toast.id == id) {
             toast.dismiss();
             touched = true;
@@ -1996,22 +2084,80 @@ mod tests {
     /// longest on its way rather than being refused — what has just arrived is
     /// the thing nobody has seen.
     #[test]
-    fn the_corner_holds_three_and_the_oldest_leaves_first() {
+    fn the_corner_holds_three_and_the_rest_wait_for_a_place() {
+        let mut center = Center::default();
+        for id in 1..=5 {
+            arrived(&mut center, id, "something");
+        }
+        assert_eq!(center.toasts().len(), 3, "three are standing");
+        assert!(
+            center
+                .toasts()
+                .iter()
+                .all(|toast| toast.stage() != Stage::Out),
+            "and none has been pushed out for the others"
+        );
+        assert_eq!(center.waiting(), 2, "the other two are waiting");
+
+        // Nothing is lost: put the first away and the next in line takes its
+        // place, oldest first.
+        center.dismiss(1);
+        for _ in 0..8 {
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            center.animate();
+        }
+        assert_eq!(center.waiting(), 1, "one of them has come in");
+        assert!(center.toasts().iter().any(|toast| toast.id == 4));
+    }
+
+    /// The badge that says how many are waiting flies in from the right when
+    /// the first one is put off, and out again when the last has come up — and
+    /// says the number it had while it goes, instead of going blank on the way.
+    #[test]
+    fn the_overflow_badge_flies_in_and_out_saying_what_it_said() {
+        let mut center = Center::default();
+        for id in 1..=3 {
+            arrived(&mut center, id, "something");
+        }
+        let (said, here) = center.overflow();
+        assert_eq!((said, here), (0, 0.0), "nothing waits, so nothing is shown");
+
+        arrived(&mut center, 4, "fourth");
+        let (said, _) = center.overflow();
+        assert_eq!(said, 1, "it says there is one waiting");
+        let (_, rising) = center.overflow();
+        assert!(rising < 1.0, "and it has only just started coming in");
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        assert_eq!(center.overflow(), (1, 1.0), "then it is in place");
+
+        arrived(&mut center, 5, "fifth");
+        assert_eq!(center.overflow().0, 2, "the number follows the queue");
+
+        // Put one away: one is still waiting, so the badge stays and says so.
+        center.dismiss(4);
+        assert_eq!(center.overflow().0, 1, "one is still waiting, and it says one");
+
+        // And the last: it leaves, still saying the number it had.
+        center.dismiss(5);
+        let (said, going) = center.overflow();
+        assert_eq!(said, 1, "it goes saying what it said, not blank");
+        assert!(going <= 1.0);
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        assert_eq!(center.overflow().1, 0.0, "and it is gone");
+    }
+
+    /// A bubble that is put away while it waits never comes up at all.
+    #[test]
+    fn a_waiting_bubble_that_is_put_away_does_not_come_up() {
         let mut center = Center::default();
         for id in 1..=4 {
             arrived(&mut center, id, "something");
         }
-        assert_eq!(center.toasts().len(), 4, "the fourth is not refused");
-        assert_eq!(
-            center
-                .toasts()
-                .iter()
-                .filter(|toast| toast.stage() == Stage::Out)
-                .map(|toast| toast.id)
-                .collect::<Vec<_>>(),
-            vec![1],
-            "and the oldest is the one on its way out"
-        );
+        assert_eq!(center.waiting(), 1);
+        center.dismiss(4);
+        assert_eq!(center.waiting(), 0);
+        center.dismiss_all();
+        assert_eq!(center.waiting(), 0);
     }
 
     /// Every way an announcement can leave has to reach the program that sent
