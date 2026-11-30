@@ -157,6 +157,25 @@ pub struct Step {
     /// something: a share taken off two byte counts changes on every line of
     /// the log, five hundred times over one download.
     pub percent: Option<u8>,
+    /// Which of the two packages the updater is on, where the line says: the
+    /// client itself, or the runtime it is run in.
+    ///
+    /// A first start fetches both, one after the other, and each goes through
+    /// the whole of downloading, unpacking and installing — so without this
+    /// the second pass reads as the first one starting over. `None` for a
+    /// line that says nothing about it, which is every one but the download's:
+    /// the step before and after a download carries the part the download
+    /// named, see [`remember_the_part`].
+    pub part: Option<Part>,
+}
+
+/// The two packages Valve's launcher fetches on a first start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    /// The client: its interface, its libraries and its updater.
+    Client,
+    /// The Steam Linux Runtime the client and its games run inside.
+    Runtime,
 }
 
 /// What the shell is told while this runs, and at the end of it.
@@ -284,6 +303,7 @@ fn install(
         say(SetUp::Working(Step {
             said: "Select Install in the Steam installer window to continue.".to_string(),
             percent: None,
+            part: None,
         }));
     }
     let console = options.root.join("logs/console-linux.txt");
@@ -412,6 +432,10 @@ fn watch(
 ) -> Result<(), String> {
     let mut said: Option<Step> = None;
     let mut written = previous_log_size;
+    // How much of the log has been looked through for the package's name, and
+    // which package that found. See below, where they are used.
+    let mut looked_at = previous_log_size;
+    let mut the_part: Option<Part> = None;
     let mut last_moved = Instant::now();
     let mut gone_since: Option<Instant> = None;
 
@@ -443,7 +467,23 @@ fn watch(
         if now < previous_log_size {
             previous_log_size = 0;
         }
-        if let Some(step) = read_since(&options.root, previous_log_size) {
+        // Which package this is, remembered across looks. The line that names
+        // it is one line in a download that writes hundreds, and the tail
+        // [`read_since`] reads loses it half way through — so it is taken from
+        // the log's *growth* instead: everything written since the last look,
+        // which is short enough to hold the manifest line whole.
+        if now > looked_at {
+            if let Some(part) = lines_since(&options.root, looked_at)
+                .lines()
+                .rev()
+                .find_map(|line| part_in(line.trim()))
+            {
+                the_part = Some(part);
+            }
+            looked_at = now;
+        }
+        if let Some(mut step) = read_since(&options.root, previous_log_size) {
+            step.part = step.part.or(the_part);
             if said.as_ref() != Some(&step) {
                 said = Some(step.clone());
                 say(SetUp::Working(step));
@@ -539,7 +579,56 @@ pub fn read(root: &Path) -> Option<Step> {
 
 fn read_since(root: &Path, offset: u64) -> Option<Step> {
     let text = tail_since(&log(root), offset)?;
-    text.lines().rev().find_map(|line| said_about(line.trim()))
+    let mut step = text.lines().rev().find_map(|line| said_about(line.trim()))?;
+    // The package the updater is on, from the newest line in view that names
+    // one. Not always in view: a download of the client is longer than the
+    // tail this reads, so the manifest line that names it has scrolled away by
+    // the time the download is half done. The caller that watches the whole
+    // run remembers the part itself — see [`watch`].
+    step.part = text.lines().rev().find_map(|line| part_in(line.trim()));
+    Some(step)
+}
+
+/// Which package a line of Valve's log is about, where it names one.
+///
+/// Only the manifest lines do — `Downloading manifest: …/steam_client_ubuntu12`
+/// and its `steamrt64` twin — and the unpack, install and clean-up lines that
+/// follow carry no name of their own, so what is read is the *latest* one,
+/// which is the package those lines belong to.
+fn part_in(line: &str) -> Option<Part> {
+    let lower = line.to_lowercase();
+    if !lower.contains("manifest") {
+        return None;
+    }
+    if lower.contains("steam_client_steamrt") {
+        return Some(Part::Runtime);
+    }
+    if lower.contains("steam_client_ubuntu") {
+        return Some(Part::Client);
+    }
+    None
+}
+
+/// Whatever the log has had written to it since `offset`, as text.
+///
+/// Unlike [`tail_since`] this is not capped at the end's last sixteen
+/// kilobytes: a look is a second apart, so what has grown in between is a few
+/// lines, and the cap is only what stops a first look at a long log from
+/// reading all of it.
+fn lines_since(root: &Path, offset: u64) -> String {
+    use std::io::{Read, Seek, SeekFrom};
+
+    let Ok(mut file) = std::fs::File::open(log(root)) else {
+        return String::new();
+    };
+    let length = file.metadata().map_or(0, |file| file.len());
+    let from = offset.max(length.saturating_sub(TAIL * 4));
+    if file.seek(SeekFrom::Start(from)).is_err() {
+        return String::new();
+    }
+    let mut bytes = Vec::new();
+    let _ = file.read_to_end(&mut bytes);
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 fn log(root: &Path) -> std::path::PathBuf {
@@ -606,30 +695,35 @@ fn said_about(line: &str) -> Option<Step> {
         return Some(Step {
             said: "Downloading Steam".to_string(),
             percent: percent_in(message),
+            part: None,
         });
     }
     if lower.starts_with("extracting package") {
         return Some(Step {
             said: "Unpacking Steam".to_string(),
             percent: None,
+            part: None,
         });
     }
     if lower.starts_with("installing update") || lower.starts_with("applying update") {
         return Some(Step {
             said: "Installing Steam".to_string(),
             percent: None,
+            part: None,
         });
     }
     if lower.starts_with("cleaning up") || lower.starts_with("update complete") {
         return Some(Step {
             said: "Finishing up".to_string(),
             percent: None,
+            part: None,
         });
     }
     if lower.starts_with("verifying installation") || lower.starts_with("checking for") {
         return Some(Step {
             said: "Checking what Steam needs".to_string(),
             percent: None,
+            part: None,
         });
     }
     None
@@ -671,6 +765,37 @@ fn number_in(text: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A first start fetches two packages one after the other, and the lines
+    /// of a download do not say which it is — only the manifest line before
+    /// them does. Lines copied from a real first start of the Flatpak on this
+    /// machine, 2026-11-30.
+    #[test]
+    fn the_manifest_names_which_of_the_two_packages_is_coming_down() {
+        assert_eq!(
+            part_in(
+                "[2026-11-30 20:27:21] Downloaded new manifest: /steam_client_ubuntu12 \
+                 version 1792618285, installed version 0, existing pending version 0"
+            ),
+            Some(Part::Client)
+        );
+        assert_eq!(
+            part_in(
+                "[2026-11-30 20:27:21] Downloaded new manifest: /steam_client_steamrt64 \
+                 version 1794536281, installed version 0, existing pending version 0"
+            ),
+            Some(Part::Runtime)
+        );
+        // The download's own lines name nothing, and neither do the ones after.
+        for line in [
+            "[2026-11-30 20:27:22] Downloading update (6,267 of 504,927 KB)...",
+            "[2026-11-30 20:27:23] Extracting package...",
+            "[2026-11-30 20:27:30] Installing update...",
+            "[2026-11-30 20:27:31] Verifying installation...",
+        ] {
+            assert_eq!(part_in(line), None, "{line}");
+        }
+    }
 
     /// The lines this was written against are real ones, copied out of a
     /// `bootstrap_log.txt` written by Valve's updater on this machine on

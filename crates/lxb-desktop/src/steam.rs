@@ -2041,13 +2041,21 @@ impl Steam {
     /// shell's own — see [`Steam::setup_phase`], where the mapping is written
     /// down.
     pub fn setup_card_verb(&self) -> Option<&'static str> {
+        use lxb_steam::setup::Part;
         let step = self.setting_up.as_ref()?;
-        Some(match step.said.as_str() {
-            "Downloading Steam" => "Downloading Steam",
-            "Unpacking Steam" => "Unpacking Steam",
-            "Installing Steam" => "Installing Steam",
-            "Finishing up" => "Finishing up",
-            "Checking what Steam needs" => "Checking what Steam needs",
+        let runtime = step.part == Some(Part::Runtime);
+        Some(match (step.said.as_str(), runtime) {
+            // The runtime is the second of the two packages a first start
+            // fetches, and each goes through the whole of the three steps. Said
+            // by name, so the second does not read as the first starting over.
+            ("Downloading Steam", true) => "Downloading the Steam runtime",
+            ("Unpacking Steam", true) => "Unpacking the Steam runtime",
+            ("Installing Steam", true) => "Installing the Steam runtime",
+            ("Downloading Steam", false) => "Downloading Steam",
+            ("Unpacking Steam", false) => "Unpacking Steam",
+            ("Installing Steam", false) => "Installing Steam",
+            ("Finishing up", _) => "Finishing up",
+            ("Checking what Steam needs", _) => "Checking what Steam needs",
             _ => return None,
         })
     }
@@ -3749,6 +3757,7 @@ impl Steam {
         let step = lxb_steam::setup::Step {
             said: crate::i18n::text("shell-getting-steam-ready").to_string(),
             percent: None,
+            part: None,
         };
         self.setting_up = Some(step.clone());
         self.setup_is_watched = true;
@@ -5154,6 +5163,7 @@ mod tests {
         let step = lxb_steam::setup::Step {
             said: said.to_string(),
             percent,
+            part: None,
         };
         steam.setting_up = Some(step.clone());
         steam.setup_is_watched = true;
@@ -5230,6 +5240,45 @@ mod tests {
         let commands: Vec<menu::Command> =
             panel.buttons.iter().map(|entry| entry.command).collect();
         assert_eq!(commands, vec![menu::Command::SteamSetupInBackground]);
+    }
+
+    /// The card says which of the two packages a first start fetches is the
+    /// one coming down, so the second pass does not read as the first one
+    /// starting over — and says the same thing the row does while it is the
+    /// client, which is the one the row has always named.
+    #[test]
+    fn the_card_names_the_runtime_apart_from_the_client() {
+        use lxb_steam::setup::{Part, Step};
+        let on = |said: &str, part: Option<Part>| {
+            let mut steam = setting_up(said, None);
+            steam.setting_up = Some(Step {
+                said: said.to_string(),
+                percent: None,
+                part,
+            });
+            steam.setup_card_verb()
+        };
+        assert_eq!(
+            on("Downloading Steam", Some(Part::Client)),
+            Some("Downloading Steam")
+        );
+        assert_eq!(
+            on("Downloading Steam", Some(Part::Runtime)),
+            Some("Downloading the Steam runtime")
+        );
+        assert_eq!(
+            on("Unpacking Steam", Some(Part::Runtime)),
+            Some("Unpacking the Steam runtime")
+        );
+        assert_eq!(
+            on("Installing Steam", Some(Part::Runtime)),
+            Some("Installing the Steam runtime")
+        );
+        // Nothing known about the package is the client, which it was before
+        // there were two.
+        assert_eq!(on("Unpacking Steam", None), Some("Unpacking Steam"));
+        // And the stages that are not a package's own say the same either way.
+        assert_eq!(on("Finishing up", Some(Part::Runtime)), Some("Finishing up"));
     }
 
     /// The bar and the lights stand in the same place, so the panel does not
@@ -5380,6 +5429,7 @@ mod tests {
             lxb_steam::setup::Step {
                 said: "Downloading Steam".to_string(),
                 percent: Some(11),
+                part: None,
             },
         )));
         assert!(changed.panel);
@@ -5395,6 +5445,7 @@ mod tests {
             lxb_steam::setup::Step {
                 said: "Downloading Steam".to_string(),
                 percent: Some(11),
+                part: None,
             },
         )));
         assert!(!changed.panel, "nothing is on screen to redraw");
