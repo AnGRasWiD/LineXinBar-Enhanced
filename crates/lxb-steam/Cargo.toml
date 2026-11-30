@@ -13,7 +13,6 @@ repository.workspace = true
 tracing-subscriber.workspace = true
 
 [dependencies]
-anyhow.workspace = true
 tracing.workspace = true
 serde.workspace = true
 
@@ -29,7 +28,6 @@ serde_json = "1"
 steam-cm-protocol = { package = "lxb-steam-cm-protocol", path = "../../third_party/lxb-steam-cm-protocol", version = "0.4.1" }
 
 tokio = { version = "1", features = ["rt", "sync", "time"] }
-shlex = "1"
 
 # HTTPS, with a TLS stack that needs no system library: this crate has to work
 # on a machine with nothing on it but a kernel and this session. Blocking on

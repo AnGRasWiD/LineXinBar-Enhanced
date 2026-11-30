@@ -8642,11 +8642,9 @@ impl Shell {
                     cover_blur: backdrop_blur,
                     // A card that is arriving rather than flying in fades up
                     // with the rest of them, wallpaper and all.
-                    fade: if menu_here && panel.home_fades_in {
-                        ui::card_fade(card_age)
-                    } else {
-                        1.0
-                    },
+                    // The miniature carries no wallpaper of its own: the one
+                    // behind it is the only one on screen.
+                    fade: 0.0,
                     // The friends panel over the guide's cards: the cards are
                     // the compositor's, so the wallpaper the panel is to have
                     // behind it is painted back over them here rather than

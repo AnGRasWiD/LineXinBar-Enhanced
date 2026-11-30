@@ -2364,7 +2364,7 @@ pub fn selection_frame(at: [f32; 4], radius: f32, alpha: f32, height: f32) -> Qu
         slot: SOLID_SLOT,
         color: theme.text.a(alpha),
         radius,
-        border: 6.0 * guide_scale(height),
+        border: 4.5 * guide_scale(height),
         ..Quad::default()
     }
 }
