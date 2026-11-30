@@ -853,8 +853,10 @@ const BADGE_FLIGHT: f32 = 0.2;
 ///
 /// Three, because the corner of the screen is not a list and a fourth would be
 /// the shell competing with the application for the display. Anything beyond
-/// it is still filed — it simply does not interrupt, which is what the bell is
-/// for.
+/// it waits for a place, and is counted by the square under the stack — and is
+/// filed whether it is shown or not, which is what the bell is for. The install
+/// cards under them are a stack of their own, with their own limit: see
+/// `ui::MAX_QUEUE_CARDS`.
 pub const STACK: usize = 3;
 
 impl Center {
@@ -2086,10 +2088,10 @@ mod tests {
     #[test]
     fn the_corner_holds_three_and_the_rest_wait_for_a_place() {
         let mut center = Center::default();
-        for id in 1..=5 {
+        for id in 1..=(STACK as u32 + 2) {
             arrived(&mut center, id, "something");
         }
-        assert_eq!(center.toasts().len(), 3, "three are standing");
+        assert_eq!(center.toasts().len(), STACK, "as many as the corner holds are standing");
         assert!(
             center
                 .toasts()
@@ -2107,7 +2109,10 @@ mod tests {
             center.animate();
         }
         assert_eq!(center.waiting(), 1, "one of them has come in");
-        assert!(center.toasts().iter().any(|toast| toast.id == 4));
+        assert!(
+            center.toasts().iter().any(|toast| toast.id == STACK as u32 + 1),
+            "the first of the waiting has taken its place"
+        );
     }
 
     /// The badge that says how many are waiting flies in from the right when
@@ -2116,13 +2121,13 @@ mod tests {
     #[test]
     fn the_overflow_badge_flies_in_and_out_saying_what_it_said() {
         let mut center = Center::default();
-        for id in 1..=3 {
+        for id in 1..=STACK as u32 {
             arrived(&mut center, id, "something");
         }
         let (said, here) = center.overflow();
         assert_eq!((said, here), (0, 0.0), "nothing waits, so nothing is shown");
 
-        arrived(&mut center, 4, "fourth");
+        arrived(&mut center, STACK as u32 + 1, "past the corner");
         let (said, _) = center.overflow();
         assert_eq!(said, 1, "it says there is one waiting");
         let (_, rising) = center.overflow();
@@ -2130,15 +2135,15 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(400));
         assert_eq!(center.overflow(), (1, 1.0), "then it is in place");
 
-        arrived(&mut center, 5, "fifth");
+        arrived(&mut center, STACK as u32 + 2, "and another");
         assert_eq!(center.overflow().0, 2, "the number follows the queue");
 
         // Put one away: one is still waiting, so the badge stays and says so.
-        center.dismiss(4);
+        center.dismiss(STACK as u32 + 1);
         assert_eq!(center.overflow().0, 1, "one is still waiting, and it says one");
 
         // And the last: it leaves, still saying the number it had.
-        center.dismiss(5);
+        center.dismiss(STACK as u32 + 2);
         let (said, going) = center.overflow();
         assert_eq!(said, 1, "it goes saying what it said, not blank");
         assert!(going <= 1.0);
@@ -2150,11 +2155,11 @@ mod tests {
     #[test]
     fn a_waiting_bubble_that_is_put_away_does_not_come_up() {
         let mut center = Center::default();
-        for id in 1..=4 {
+        for id in 1..=(STACK as u32 + 1) {
             arrived(&mut center, id, "something");
         }
         assert_eq!(center.waiting(), 1);
-        center.dismiss(4);
+        center.dismiss(STACK as u32 + 1);
         assert_eq!(center.waiting(), 0);
         center.dismiss_all();
         assert_eq!(center.waiting(), 0);

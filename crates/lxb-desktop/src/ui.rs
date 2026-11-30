@@ -15484,8 +15484,12 @@ pub fn queue_places(height: f32, foot: f32, above: f32) -> usize {
     let scale = guide_scale(height);
     let card = TOAST_HEIGHT * scale;
     let gap = TOAST_GAP * scale;
-    // Room for the bubbles' own badge too, which stands under them, and a gap.
-    let room = foot - (above + gap + card * 0.5 + gap);
+    // Room for the bubbles' own badge, which stands under them, and for the
+    // cards' own, which stands over the top card — each a half-card square with
+    // a gap on either side — and so the cards have what is left between them.
+    let badge = card * 0.5 + gap;
+    let top = above + gap + badge;
+    let room = foot - (top + badge);
     let fit = ((room + gap) / (card + gap)).floor().max(0.0) as usize;
     fit.clamp(1, MAX_QUEUE_CARDS)
 }
@@ -33956,6 +33960,104 @@ mod tests {
             "the top card ({}) is under the lowest bubble ({bottom})",
             top_card[1]
         );
+    }
+
+    /// With the most the corner can hold — three bubbles and a queue of cards —
+    /// nothing stands on anything else, on a display of any size: the bubbles
+    /// above, the badge under them, then the cards down to their foot, and the
+    /// legend under those. Checked from a short display to a tall one, with
+    /// the bubbles at their tallest.
+    #[test]
+    fn the_most_the_corner_can_hold_never_stands_on_itself() {
+        for (width, height) in [
+            (800.0, 600.0),
+            (1280.0, 720.0),
+            (1280.0, 800.0),
+            (1920.0, 1080.0),
+            (2560.0, 1440.0),
+            (3840.0, 2160.0),
+        ] {
+            for lines in [1u8, TOAST_BODY_LINES] {
+                let bubble = |stage, progress| ToastCard {
+                    title: "",
+                    body: "",
+                    body_lines: lines,
+                    icon: None,
+                    glyph: None,
+                    stage,
+                    progress,
+                };
+                let bubbles = [
+                    bubble(crate::notify::Stage::Sitting, 0.0),
+                    bubble(crate::notify::Stage::Sitting, 0.0),
+                    bubble(crate::notify::Stage::Sitting, 0.0),
+                ];
+                let foot = card_foot(width, height, 0.0);
+                let bottom = toasts_bottom(&bubbles, width, height);
+                let places = queue_places(height, foot, bottom);
+                let scale = guide_scale(height);
+
+                // The bubbles, as drawn.
+                let drawn = toast_rects(&bubbles, width, height);
+                // The badge that counts the bubbles waiting, under them.
+                let badge = toast_overflow_rect(&bubbles, width, height, 1.0);
+                // The cards, as many as there are places for.
+                let cards: Vec<[f32; 4]> = (0..places)
+                    .map(|row| guide_card_rect_at(width, height, 1.0, row as f32, foot).0)
+                    .collect();
+                // And the square that counts the cards that did not fit.
+                let over = {
+                    let top = guide_card_rect_at(width, height, 1.0, places as f32 - 1.0, foot).0;
+                    let side = TOAST_HEIGHT * scale * 0.5;
+                    [
+                        width - ARRIVING_INSET * scale - side,
+                        top[1] - TOAST_GAP * scale - side,
+                        side,
+                        side,
+                    ]
+                };
+
+                let mut things: Vec<(&str, [f32; 4])> = Vec::new();
+                for rect in &drawn {
+                    things.push(("a bubble", *rect));
+                }
+                things.push(("the bubbles' badge", badge));
+                things.push(("the cards' badge", over));
+                for rect in &cards {
+                    things.push(("a card", *rect));
+                }
+                let apart = |a: [f32; 4], b: [f32; 4]| {
+                    a[1] + a[3] <= b[1] + 0.01 || b[1] + b[3] <= a[1] + 0.01
+                };
+                for (i, (first, a)) in things.iter().enumerate() {
+                    for (second, b) in &things[i + 1..] {
+                        // The two badges stand at the same edge and may share a
+                        // column with the bubbles and cards, so what is
+                        // compared is their height on the display.
+                        assert!(
+                            apart(*a, *b),
+                            "{first} and {second} overlap at {width}x{height} \
+                             with {lines}-line bubbles: {a:?} {b:?}"
+                        );
+                    }
+                }
+                // And the lowest of it all is above the legend.
+                let legend_top = height - corner_line(scale) - START_HINT_GLYPH * scale * 0.5;
+                let lowest = cards.iter().map(|rect| rect[1] + rect[3]).fold(0.0, f32::max);
+                assert!(
+                    lowest <= legend_top,
+                    "the cards reach {lowest}, which is into the legend at {legend_top} \
+                     ({width}x{height})"
+                );
+                // And on the display at all.
+                for (name, rect) in &things {
+                    assert!(
+                        rect[1] >= 0.0 && rect[1] + rect[3] <= height + 0.01,
+                        "{name} is off the display at {width}x{height}: {rect:?}"
+                    );
+                }
+            }
+        }
     }
 
     /// At most five cards stand on the start screen, and the ones past them are
