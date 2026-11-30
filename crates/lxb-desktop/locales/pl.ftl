@@ -2469,3 +2469,25 @@ privacy-reveal-notifications-question = Pokazać szczegóły powiadomień Steam?
 privacy-reveal-location-question = Pokazać dane lokalizacji?
 privacy-reveal-saved = To ustawienie pozostanie włączone, dopóki go nie zmienisz.
 privacy-reveal-session = Będą widoczne do ponownego ukrycia lub końca sesji.
+
+# The full date at the top of the menu column.
+date-long-day-sun = niedziela
+date-long-day-mon = poniedziałek
+date-long-day-tue = wtorek
+date-long-day-wed = środa
+date-long-day-thu = czwartek
+date-long-day-fri = piątek
+date-long-day-sat = sobota
+date-long-month-jan = stycznia
+date-long-month-feb = lutego
+date-long-month-mar = marca
+date-long-month-apr = kwietnia
+date-long-month-may = maja
+date-long-month-jun = czerwca
+date-long-month-jul = lipca
+date-long-month-aug = sierpnia
+date-long-month-sep = września
+date-long-month-oct = października
+date-long-month-nov = listopada
+date-long-month-dec = grudnia
+date-long = { $weekday }, { $day } { $month } { $year }

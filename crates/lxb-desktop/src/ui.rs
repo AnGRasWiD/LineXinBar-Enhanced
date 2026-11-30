@@ -320,21 +320,6 @@ const CORNER_MARK_GAP: f32 = 12.0;
 /// can hold a face on at all. What is drawn on a console has to survive the
 /// smallest screen a console comes on.
 const BATTERY_MARK: f32 = 40.0;
-/// Where the battery's own outline starts inside that square cell, as a share
-/// of it.
-///
-/// The cell is square and the battery is not. All six drawings put the outer
-/// face of the shell at 2.2 of a 32-unit box — a rectangle at 3.4 with a wall
-/// stroked 2.4 wide about it — so a mark drawn hard against something has a
-/// fifteenth of empty cell standing in front of it. Air measured to the cell is
-/// therefore not the air that is *seen*, and anything set beside the mark at a
-/// distance measured that way comes out that much further off than it was asked
-/// to be.
-///
-/// One number for all six because they share the shell exactly: that sharing is
-/// the whole bargain battery-empty.svg strikes with the other five, and it is
-/// what keeps the mark from moving as the charge falls.
-const BATTERY_MARK_INSET: f32 = 2.2 / 32.0;
 /// And how much of that cell is left empty past the battery's terminal, on
 /// the other side: the nub ends at 28.6 of the 32 units, the same in all six.
 ///
@@ -354,17 +339,6 @@ const BATTERY_MARK_TAIL: f32 = 3.4 / 32.0;
 /// look like a second item rather than the mark's own caption. It is the way a
 /// phone writes it — the battery, and its charge hard beside it.
 const CHARGE_GAP: f32 = 9.0;
-/// How wide the shell's type sets a figure and the per cent sign, as a share of
-/// its size.
-///
-/// The bundled Roboto's own advances — tabular figures, so every digit is the
-/// same — which is what lets a layout with no font system in it know how wide
-/// a charge came out without shaping it. The guide's header needs that and has
-/// nothing else to ask: its figures are an ordinary run of text, and the mark
-/// stands left of wherever that run begins. `gpu`'s
-/// `the_charge_is_as_wide_as_the_shells_type_sets_it` holds both to the face.
-pub(crate) const FIGURE_ADVANCE: f32 = 0.562;
-pub(crate) const PERCENT_ADVANCE: f32 = 0.7324;
 /// How solid the corner is: the letters and the mark together, and the one
 /// number for both because they are one cluster. Short of full, because the
 /// corner is written on the wallpaper and not on a pane that could hold it up.
@@ -695,28 +669,6 @@ const GUIDE_TRANSPORT_MIDDLE: f32 = 0.40;
 const GUIDE_MEDIA_TITLE: f32 = 0.80;
 
 const GUIDE_PADDING: f32 = 44.0;
-/// The air the application's name keeps from the battery at the far end of its
-/// line — from the mark's own outline, whether or not its figures stand right of
-/// it — and so the room that name gives up.
-///
-/// Wider than the corner's own gap between mark and clock, because it separates
-/// two different kinds of thing rather than two marks: on the corner's line
-/// everything is the same material, and here a run of ordinary type stands next
-/// to a bead of water. Wider again than [`CHARGE_GAP`], and that is the point of
-/// there being two numbers: the name and the battery are two statements sharing
-/// a line, while the figures and the mark are one statement said twice.
-const GUIDE_BATTERY_GAP: f32 = 16.0;
-/// The box the figures are right-aligned in, against the column's edge, as a
-/// share of the type they are set in.
-///
-/// Only ever wider than what is written in it. Where the figures *begin* is not
-/// the box's business — the mark is placed from [`charge_width`], which is what
-/// keeps it [`CHARGE_GAP`] from the first figure whatever the charge says — and
-/// all the box has to do is never cut a run short. "100%" in Roboto is three
-/// tabular digits of 0.562 and a sign of 0.732, which is 2.42; the rest is
-/// slack, which costs nothing, since the box is never drawn and nothing is
-/// measured from its left edge.
-const GUIDE_CHARGE_BOX: f32 = 2.5;
 /// How long the sidebar takes to slide in, seconds.
 pub const GUIDE_SLIDE: f32 = 0.28;
 /// Where the entry column starts, below the header.
@@ -726,7 +678,7 @@ pub const GUIDE_SLIDE: f32 = 0.28;
 /// under the header is now the two quick-settings bars rather than the first
 /// button, and a bar reads as belonging to the header above it; left at the
 /// old distance it looked like a third list on its own.
-const GUIDE_ENTRIES_TOP: f32 = 178.0;
+const GUIDE_ENTRIES_TOP: f32 = 56.0;
 /// The space the rule between the application entries and the rest opens up.
 const GUIDE_SEPARATOR_GAP: f32 = 30.0;
 /// How far the column is inset from the sidebar's own edges. The power button
@@ -2318,20 +2270,6 @@ fn charge_figures(percent: u8) -> ([char; 4], usize) {
     (written, length + 2)
 }
 
-/// How wide the charge comes out in the shell's own type at `size`: the figures
-/// [`charge_figures`] writes, at Roboto's own advances.
-///
-/// What the guide's header places its battery from. Its figures go through the
-/// text pipeline, which a layout cannot ask, and they stand right of the mark
-/// against the column's edge — so where they begin, and with it where the mark
-/// ends, is this sum and nothing else. No pair in it kerns; see
-/// [`FIGURE_ADVANCE`].
-fn charge_width(percent: u8, size: f32) -> f32 {
-    let (_, length) = charge_figures(percent);
-    let figures = (length - 1) as f32;
-    (figures * FIGURE_ADVANCE + PERCENT_ADVANCE) * size
-}
-
 /// What the keyboard is going into on the display being drawn, if anything.
 ///
 /// One answer rather than a flag per field, because the bar has exactly one row
@@ -2524,6 +2462,7 @@ fn push_corner_marks(
 /// the start screen.
 pub fn build_corner(
     corner: Corner<'_>,
+    legend: Option<(Legend, f32, f32)>,
     width: f32,
     height: f32,
     slots: &impl SlotLookup,
@@ -2546,10 +2485,35 @@ pub fn build_corner(
         corner_line(scale),
         slots,
     );
-    Scene {
-        quads,
-        texts: Vec::new(),
+    let mut texts = Vec::new();
+    // The start screen's own row, at full size and fading out as the menu's
+    // fades in. Drawn here, outside the miniature, because inside it the row
+    // would be shrunk with the card and stand over the menu's.
+    if let Some((legend, ink, middle)) = legend {
+        let hints = searching_hints(legend.pad, legend.options, legend.friends, legend.search);
+        let (hints, size) = legend_that_fits_keeping_the_way_out(
+            hints,
+            &LegendSize {
+                glyph: START_HINT_GLYPH * scale,
+                label: START_HINT_LABEL * scale,
+                gap: START_HINT_GAP * scale,
+                step: START_HINT_STEP * scale,
+            },
+            (width - CORNER_INSET * scale * 2.0).max(0.0),
+        );
+        legend_row(
+            &mut quads,
+            &mut texts,
+            &hints,
+            slots,
+            width - CORNER_INSET * scale,
+            middle,
+            &size,
+            theme.text.a(CORNER_INK * ink),
+            theme.text_soft.a(CORNER_INK * ink),
+        );
     }
+    Scene { quads, texts }
 }
 
 /// Lay out one display's bar.
@@ -5030,12 +4994,14 @@ pub struct Card {
 /// look at. The time is what the header is *for* — a glance at the menu should
 /// answer it — and the date is context, at the size of everything else in the
 /// column.
+#[allow(dead_code)]
 pub struct Clock<'a> {
     pub time: &'a str,
     pub date: &'a str,
 }
 
 /// Everything `build_guide` draws from.
+#[allow(dead_code)]
 pub struct GuideView<'a> {
     pub guide: &'a Guide,
     /// The wall clock, or `None` when local time cannot be worked out — the
@@ -5241,8 +5207,6 @@ pub fn build_guide(view: GuideView, width: f32, height: f32) -> Scene {
     let sidebar_x = sidebar_slide_x(age, width, height) - view.guide.pan();
     let [panel_x, _, panel_w, _] = sidebar_panel_rect(width, height);
     let padding = GUIDE_PADDING * scale;
-    let text_x = panel_x + padding * 0.8;
-    let text_w = panel_w - padding * 1.6;
 
     // --- the sidebar -------------------------------------------------------
     // A clearer cut of glass over two restrained pools of the active accent.
@@ -5256,175 +5220,18 @@ pub fn build_guide(view: GuideView, width: f32, height: f32) -> Scene {
         slide,
     ));
 
-    let title_size = 34.0 * scale;
-    let subtitle_size = 18.0 * scale;
-    texts.push(Text {
-        content: match &view.clock {
-            Some(clock) => clock.time.to_string(),
-            None => "LineXinBar".to_string(),
-        },
-        x: sidebar_x + text_x,
-        y: 52.0 * scale,
-        size: title_size,
-        color: theme.text.a(0.95 * slide),
-        bold: true,
-        max_width: text_w,
-        align: TextAlign::Left,
-        clip: None,
-        halo: 0.0,
-        lines: 1,
-        cut: Cut::Tail,
-        mono: false,
-    });
-    // The day, on the clock's own line and pushed to the far side of the
-    // column. Sharing the line keeps the header two rows tall — the sidebar is
-    // narrow, and a fourth stacked line of the same left-aligned text would
-    // read as a list rather than as a heading. Dropped by the difference in
-    // the two sizes so both sit on one baseline instead of one hanging.
-    //
-    // It begins where the hour ends. Both used to be given the whole width of
-    // the column — the hour written from the left of it, the day from the
-    // right — which is two runs over the same paper as soon as the two of them
-    // are wider than the column is. The column is a share of the display's
-    // *width* and the type on it is a share of its *height*, so a display that
-    // is tall for how wide it is runs out of room for both without anything
-    // being wrong with either; reported on a 1200×1920 screen standing on its
-    // side, where `13:11` and `Tue 29 Sep` were printed through one another
-    // (issue #11). Measured rather than divided between them by some fixed
-    // share, so a short hour leaves the day the rest of the line and the day
-    // is shortened — `Cut::Tail`, as it always was — only where even that is
-    // not enough.
+    // The hour and the battery are in the display's corner already, so the
+    // column's top carries only the date, whole and centred.
     if let Some(clock) = &view.clock {
-        let hour = clock_run_width(clock.time.chars(), view.slots) * title_size;
-        let gap = GUIDE_PADDING * scale * 0.35;
-        let kept = (hour + gap).min(text_w);
         texts.push(Text {
             content: clock.date.to_string(),
-            x: sidebar_x + text_x + kept,
-            y: 52.0 * scale + (title_size - subtitle_size) * 0.72,
-            size: subtitle_size,
-            color: theme.text_soft.a(0.7 * slide),
+            x: sidebar_x + panel_x + padding * 0.5,
+            y: 14.0 * scale,
+            size: 18.0 * scale,
+            color: theme.text_soft.a(0.85 * slide),
             bold: false,
-            max_width: text_w - kept,
-            align: TextAlign::Right,
-            clip: None,
-            halo: 0.0,
-            lines: 1,
-            cut: Cut::Tail,
-            mono: false,
-        });
-    }
-    // What is left in the battery, under the day and on the same line as the
-    // name of whatever is running.
-    //
-    // Under the date because that is the column it belongs to: the left of this
-    // header is what the session is *doing* — the hour, and the application in
-    // front — and the right is what is true about the machine underneath it.
-    // Sharing the second line with the application's name keeps the header the
-    // two rows it has always been rather than growing one for a mark.
-    //
-    // The figures go to the *right* of the mark, as they do in the start
-    // screen's corner and on a phone: the battery, then what it holds. So it
-    // is they that stand against the edge the day is aligned to, and the mark
-    // that steps left of them.
-    let second_line = 52.0 * scale + title_size * 1.35;
-    let mut app_width = text_w;
-    if let Some(charge) = view.battery {
-        let name = battery_glyph(charge);
-        if let Some(slot) = view.slots.glyph(name) {
-            let cell = BATTERY_MARK * scale;
-            let right = text_x + text_w;
-            let mut mark_x = right - cell;
-            // In the day's own ink rather than the white a mark on a lit tile
-            // is drawn in. It is not on a tile: it stands on the header's glass
-            // beside the date, and the two are one statement about the machine.
-            let ink = theme.text_soft.a(0.7 * slide);
-            if view.battery_percent {
-                // Ordinary type, and not the water the corner writes its own
-                // figures in. Everything in this panel that is *words* goes
-                // through the text pipeline — the hour above this, the day, the
-                // name of the application on this very line — and a run of
-                // figures modelled as beads would be the one place in the
-                // sidebar where writing was made of something else.
-                //
-                // Right-aligned against the column's edge, in a box of their
-                // own that only has to be wide enough — see
-                // [`GUIDE_CHARGE_BOX`]. The mark is placed from how wide they
-                // came out rather than from that box, so it stands
-                // [`CHARGE_GAP`] from the first figure at 100 per cent and at
-                // 9 alike.
-                let figures = GUIDE_CHARGE_BOX * subtitle_size;
-                texts.push(Text {
-                    content: format!("{}%", charge.percent.min(100)),
-                    x: sidebar_x + right - figures,
-                    y: second_line,
-                    size: subtitle_size,
-                    color: ink,
-                    bold: false,
-                    max_width: figures,
-                    align: TextAlign::Right,
-                    clip: None,
-                    halo: 0.0,
-                    lines: 1,
-                    cut: Cut::Tail,
-                    mono: false,
-                });
-                mark_x -= charge_width(charge.percent, subtitle_size) + CHARGE_GAP * scale
-                    - BATTERY_MARK_TAIL * cell;
-            }
-            quads.push(shaded(
-                Quad {
-                    x: sidebar_x + mark_x,
-                    y: second_line + subtitle_size * MARK_LINE - cell * 0.5,
-                    w: cell,
-                    h: cell,
-                    slot,
-                    color: ink,
-                    ..Quad::default()
-                },
-                Some(name),
-            ));
-            // The name stops short of the mark's own outline rather than of
-            // the square cell that outline is drawn in — see
-            // [`BATTERY_MARK_INSET`] — because air measured to an empty corner
-            // of a cell is air nobody can see. The battery is the leftmost
-            // thing it has put on this line, figures or none.
-            let cluster = mark_x + BATTERY_MARK_INSET * cell;
-            app_width = (cluster - GUIDE_BATTERY_GAP * scale - text_x).max(0.0);
-        }
-    }
-
-    texts.push(Text {
-        content: match view.app {
-            Some(app) => app.to_string(),
-            None => crate::i18n::text("shell-nothing-is-running").to_string(),
-        },
-        x: sidebar_x + text_x,
-        y: second_line,
-        size: subtitle_size,
-        color: theme.text_soft.a(0.85 * slide),
-        bold: false,
-        // Short of the column's width by whatever the battery and its figures
-        // took, so a long application name ends in an ellipsis rather than
-        // under either of them.
-        max_width: app_width,
-        align: TextAlign::Left,
-        clip: None,
-        halo: 0.0,
-        lines: 1,
-        cut: Cut::Tail,
-        mono: false,
-    });
-    if let Some(screen) = view.screen {
-        texts.push(Text {
-            content: crate::message!("screen-number", "screen" => screen.to_string()),
-            x: sidebar_x + text_x,
-            y: second_line + subtitle_size * 1.45,
-            size: subtitle_size,
-            color: theme.text_soft.a(0.6 * slide),
-            bold: false,
-            max_width: text_w,
-            align: TextAlign::Left,
+            max_width: panel_w - padding,
+            align: TextAlign::Center,
             clip: None,
             halo: 0.0,
             lines: 1,
@@ -15155,6 +14962,16 @@ fn corner_cards(guide: &Guide) -> (f32, f32) {
         }
     }
     reach
+}
+
+/// The line the start screen's legend rides on while the menu comes and goes:
+/// at the foot of the display with the start screen to itself, and climbed over
+/// whatever the corner's cards stand on once the menu is up — the same line the
+/// menu's own legend takes, so the two cross-fade on one line.
+pub fn start_legend_middle(guide: &Guide, width: f32, height: f32, flight: f32) -> f32 {
+    let line = guide_legend_line(guide, width, height);
+    let settled = height - corner_line(guide_scale(height));
+    lerp(settled, line.middle, ease(flight.clamp(0.0, 1.0)))
 }
 
 /// Where the guide's button legend is written: the right-hand end of its row,
@@ -25179,14 +24996,14 @@ mod tests {
                 slid_x + pane_w > 0.0,
                 "{width}x{height}: none of the column left"
             );
-            // The clock went with it.
+            // The date went with it.
             let clock = |scene: &Scene| {
                 scene
                     .texts
                     .iter()
-                    .find(|text| text.content == "15:18")
+                    .find(|text| text.content == "Tue 5 Aug")
                     .map(|text| text.x)
-                    .expect("the hour")
+                    .expect("the day")
             };
             assert!((clock(&still) - guide.pan() - clock(&slid)).abs() < 0.01);
             // And the card stands whole on the display, which it did not.
@@ -25757,264 +25574,25 @@ mod tests {
         );
     }
 
-    /// The guide's header draws the battery under the day and hard against the
-    /// same edge, and nothing at all on a machine that has none.
-    ///
-    /// The right-hand column of a two-column header: the left says what the
-    /// session is doing, and this says what is true about the machine
-    /// underneath it.
+    /// The guide's top carries only the date, centred, and no battery.
     #[test]
-    fn the_battery_stands_under_the_day_in_the_guides_header() {
-        let guide = Guide::default();
-        let batteries = [
-            icons::BATTERY_EMPTY,
-            icons::BATTERY_LOW,
-            icons::BATTERY_HALF,
-            icons::BATTERY_HIGH,
-            icons::BATTERY_FULL,
-            icons::BATTERY_CHARGING,
-        ]
-        .map(Named::slot_of);
-        let mark = |scene: &Scene| {
-            scene
-                .quads
-                .iter()
-                .find(|quad| batteries.contains(&quad.slot))
-                .map(|quad| [quad.x, quad.y, quad.w, quad.h])
-        };
-
-        let bare = guide_header(&guide, None, false);
-        assert_eq!(
-            mark(&bare),
-            None,
-            "a battery was drawn for a machine that has none",
-        );
-
-        let scene = guide_header(
-            &guide,
-            Some(crate::power::Charge {
-                percent: 72,
-                charging: false,
-            }),
-            false,
-        );
-        let drawn = scene
-            .quads
-            .iter()
-            .find(|quad| quad.slot == Named::slot_of(icons::BATTERY_HIGH))
-            .expect("72 per cent is drawn three quarters full");
-        assert!(
-            drawn.glyph_material(),
-            "the battery is drawn as a picture: {drawn:?}",
-        );
-
-        // Against the same edge the day is aligned to: the right of the
-        // header's own text column.
-        let (width, height) = (1920.0, 1080.0);
-        let scale = guide_scale(height);
-        let [panel_x, _, panel_w, _] = sidebar_panel_rect(width, height);
-        let padding = GUIDE_PADDING * scale;
-        let right = panel_x + padding * 0.8 + (panel_w - padding * 1.6);
-        assert!(
-            ((drawn.x + drawn.w) - right).abs() < 0.5,
-            "the battery ends at {}, not against the column's edge at {right}",
-            drawn.x + drawn.w,
-        );
-
-        // And on the line the application's name is on, centred on the letters
-        // rather than on the line box they hang in.
-        let name = scene
-            .texts
-            .iter()
-            .find(|text| text.content == "Nothing is running")
-            .expect("the second line is drawn");
-        let middle = name.y + name.size * MARK_LINE;
-        assert!(
-            ((drawn.y + drawn.h * 0.5) - middle).abs() < 0.5,
-            "the battery's middle is at {}, the line's at {middle}",
-            drawn.y + drawn.h * 0.5,
-        );
-    }
-
-    /// The charge is written to the *right* of the mark here, as it is in the
-    /// start screen's corner and on a phone — and in ordinary type, which is
-    /// what everything else in this panel that is words is drawn in.
-    ///
-    /// The figures stand against the column's edge and the mark steps left of
-    /// them by exactly what they took, and the application's name is cut short
-    /// of the mark. Sharing one box with the name is what once made a long
-    /// title overwrite the charge.
-    #[test]
-    fn the_charge_is_written_right_of_the_guides_battery() {
+    fn the_guides_top_is_only_the_date() {
         let guide = Guide::default();
         let charge = crate::power::Charge {
             percent: 96,
             charging: false,
         };
-        let figures = |scene: &Scene| {
-            scene
-                .texts
-                .iter()
-                .find(|text| text.content.ends_with('%'))
-                .cloned()
-        };
-        let battery = |scene: &Scene| -> Quad {
-            *scene
-                .quads
-                .iter()
-                .find(|quad| quad.slot == Named::slot_of(icons::BATTERY_FULL))
-                .expect("this charge is drawn full")
-        };
-
-        let quiet = guide_header(&guide, Some(charge), false);
-        assert!(
-            figures(&quiet).is_none(),
-            "the charge was written out without being asked for",
-        );
-
         let scene = guide_header(&guide, Some(charge), true);
-        let written = figures(&scene).expect("the charge is written out");
-        assert_eq!(written.content, "96%");
-        let mark = battery(&scene);
-
-        // Right-aligned against the edge the day is aligned to, in a box that
-        // is wide enough for the widest charge there is. Roboto sets a digit
-        // in 0.562 of its size and the sign in 0.732, so "100%" is 2.42 of it;
-        // anything narrower than that would ellipsize a full battery.
-        let (width, height) = (1920.0, 1080.0);
-        let scale = guide_scale(height);
-        let [panel_x, _, panel_w, _] = sidebar_panel_rect(width, height);
-        let padding = GUIDE_PADDING * scale;
-        let right = panel_x + padding * 0.8 + (panel_w - padding * 1.6);
-        assert_eq!(written.align, TextAlign::Right);
-        assert!(
-            ((written.x + written.max_width) - right).abs() < 0.5,
-            "the figures end at {}, not against the column's edge at {right}",
-            written.x + written.max_width,
-        );
-        assert!(
-            written.max_width >= 2.42 * written.size,
-            "\"100%\" wants {}, the box is {}",
-            2.42 * written.size,
-            written.max_width,
-        );
-
-        // And the mark's terminal stands the charge's own air from where the
-        // figures begin — from the terminal's *outline*, not from the empty
-        // end of the square that outline is drawn in: the gap the eye sees is
-        // the gap that was asked for.
-        let cell = BATTERY_MARK * scale;
-        let terminal = mark.x + mark.w - BATTERY_MARK_TAIL * cell;
-        let begins = right - (2.0 * 0.562 + 0.7324) * written.size;
-        assert!(
-            ((begins - terminal) - CHARGE_GAP * scale).abs() < 0.5,
-            "{} between the terminal and the figures, not {}",
-            begins - terminal,
-            CHARGE_GAP * scale,
-        );
-
-        // A full battery is one figure wider, and the mark gives way by that
-        // figure and nothing else: the sign keeps the column's edge.
-        let full = guide_header(
-            &guide,
-            Some(crate::power::Charge {
-                percent: 100,
-                charging: false,
-            }),
-            true,
-        );
-        let moved = mark.x - battery(&full).x;
-        assert!(
-            (moved - 0.562 * written.size).abs() < 0.5,
-            "the mark moved {moved} for a hundred per cent, not one figure",
-        );
-        let full_written = figures(&full).expect("a full charge is written out");
-        assert_eq!(full_written.content, "100%");
-        assert_eq!(
-            full_written.x + full_written.max_width,
-            written.x + written.max_width,
-        );
-
-        // On the same line as the name beside it, and in the day's own ink.
-        let name = scene
-            .texts
-            .iter()
-            .find(|text| text.content == "Nothing is running")
-            .expect("the second line is drawn");
-        assert_eq!(written.y, name.y);
+        let scale = guide_scale(1080.0);
         let day = scene
             .texts
             .iter()
             .find(|text| text.content == "Tue 5 Aug")
-            .expect("the day is drawn");
-        assert_eq!(written.color, day.color, "one ink for the whole column");
-
-        // And the name's line stops clear of the mark's outline rather than
-        // running the full width of the column. Two runs given the same
-        // rectangle, one aligned left and one right, is what once drew a title
-        // long enough to fill the line straight under the charge.
-        let outline = mark.x + BATTERY_MARK_INSET * cell;
-        assert!(
-            ((name.x + name.max_width) - (outline - GUIDE_BATTERY_GAP * scale)).abs() < 0.5,
-            "the name runs to {}, the battery starts at {outline}",
-            name.x + name.max_width,
-        );
-
-        // Which holds for a name far too long for the column: what it is cut
-        // to does not depend on what it says, only on what the battery took.
-        let long = guide_header_named(
-            &guide,
-            Some(charge),
-            true,
-            Some("Some Application With A Preposterously Long Name Indeed"),
-        );
-        let long_name = long
-            .texts
-            .iter()
-            .find(|text| text.content.starts_with("Some Application"))
-            .expect("the application's name is drawn");
-        assert_eq!(long_name.max_width, name.max_width);
-        let long_mark = battery(&long);
-        assert!(
-            long_name.x + long_name.max_width <= long_mark.x + BATTERY_MARK_INSET * cell + 0.5,
-            "a long name reaches {}, past the battery at {}",
-            long_name.x + long_name.max_width,
-            long_mark.x + BATTERY_MARK_INSET * cell,
-        );
-
-        // The room the name gave up: the figures, the air between them and the
-        // terminal, the battery from terminal to outline, and the air between
-        // the two statements.
-        let bare = guide_header(&guide, None, false);
-        let bare_name = bare
-            .texts
-            .iter()
-            .find(|text| text.content == "Nothing is running")
-            .expect("the second line is drawn");
-        let given = bare_name.max_width - name.max_width;
-        let asked = (right - begins)
-            + CHARGE_GAP * scale
-            + cell * (1.0 - BATTERY_MARK_INSET - BATTERY_MARK_TAIL)
-            + GUIDE_BATTERY_GAP * scale;
-        assert!(
-            (given - asked).abs() < 0.5,
-            "the name gave up {given}, not {asked}",
-        );
-
-        // With the figures turned off it gives up only the mark and that same
-        // air, and no more: the charge is the only thing that costs the line
-        // anything else.
-        let quiet_name = quiet
-            .texts
-            .iter()
-            .find(|text| text.content == "Nothing is running")
-            .expect("the second line is drawn");
-        let quiet_given = bare_name.max_width - quiet_name.max_width;
-        let quiet_asked = cell * (1.0 - BATTERY_MARK_INSET) + GUIDE_BATTERY_GAP * scale;
-        assert!(
-            (quiet_given - quiet_asked).abs() < 0.5,
-            "without the figures the name gave up {quiet_given}, not {quiet_asked}",
-        );
+            .expect("the date is drawn");
+        assert!((day.y - 14.0 * scale).abs() < 0.5);
+        assert!((day.size - 18.0 * scale).abs() < 0.01);
+        assert!(scene.texts.iter().all(|text| text.content != "15:18"));
+        assert!(scene.texts.iter().all(|text| !text.content.contains('%')));
     }
 
     /// The guide's header, for a machine with this battery.
@@ -26098,7 +25676,7 @@ mod tests {
     /// The menu opens on one display, so with more than one it has to say
     /// which.
     #[test]
-    fn the_guide_names_its_display_only_when_there_is_a_choice() {
+    fn the_guide_header_no_longer_names_its_display() {
         let mut guide = Guide::default();
         guide.open();
 
@@ -26109,7 +25687,7 @@ mod tests {
         assert!(among_others
             .texts
             .iter()
-            .any(|t| t.content == format!("Screen {TEST_SCREEN}")));
+            .all(|t| !t.content.starts_with("Screen")));
     }
 
     /// The column is buttons and nothing else: no per-entry explanation under
@@ -26218,127 +25796,54 @@ mod tests {
         assert!((notched.x + notched.w * 0.5 - centre).abs() < 1.0);
     }
 
-    /// The header answers the question a glance at the menu is asking. What
-    /// used to be there — the name of the shell you are already looking at —
-    /// answered nothing.
+    /// The top of the sidebar is the date and nothing else, centred.
     #[test]
-    fn the_sidebar_is_headed_by_the_time_and_the_day() {
+    fn the_sidebar_is_headed_by_the_day_alone() {
         let mut guide = Guide::default();
         guide.open();
         guide.backdate_open(2.0);
-        let scene = guide_scene(&guide, Some("Celeste"), None, &[], None);
-        let text = |content: &str| {
-            scene
-                .texts
-                .iter()
-                .find(|text| text.content == content)
-                .unwrap_or_else(|| panic!("{content:?} should be in the header"))
-        };
-
-        let time = text("15:18");
-        let date = text("Tue 5 Aug");
-        assert!(time.bold, "the time is the heading");
-        assert!(
-            date.size < time.size,
-            "and the day is beside it, not over it"
-        );
-        // One line, not two: the sidebar is narrow, and the app it is over
-        // still has to fit under both of them.
-        assert!((date.y - time.y).abs() < time.size);
-        assert_eq!(date.align, TextAlign::Right, "pushed to the far side");
-        assert!(
-            !scene.texts.iter().any(|text| text.content == "LineXinBar"),
-            "the shell no longer introduces itself"
-        );
-
-        // Without a clock the header falls back to naming the shell, which is
-        // better than an empty space or a wrong time.
-        let mut blind = GuideView {
-            guide: &guide,
-            clock: None,
-            volume: None,
-            brightness: None,
-            stick_pointer: false,
-            do_not_disturb: false,
-            unread: 0.0,
-            battery: None,
-            battery_percent: false,
-            app: None,
-            close_target: None,
-            screen: None,
-            cards: &[],
-            highlight: None,
-            menu_highlight: None,
-            behind: 0.0,
-            card_age: guide.age(),
-            power: 0.0,
-            time: 0.0,
-            elsewhere: 0.0,
-            legend: None,
-            slots: &AllSlots,
-        };
-        blind.clock = None;
-        let scene = build_guide(blind, 1920.0, 1080.0);
-        assert!(scene.texts.iter().any(|text| text.content == "LineXinBar"));
+        let scene = guide_scene(&guide, Some("Celeste"), Some(TEST_SCREEN), &[], None);
+        let scale = guide_scale(1080.0);
+        let date = scene
+            .texts
+            .iter()
+            .find(|text| text.content == "Tue 5 Aug")
+            .expect("the date is in the header");
+        assert_eq!(date.align, TextAlign::Center);
+        assert!((date.y - 14.0 * scale).abs() < 0.5);
+        assert!((date.size - 18.0 * scale).abs() < 0.01);
+        for gone in ["15:18", "Celeste", "LineXinBar"] {
+            assert!(
+                scene.texts.iter().all(|text| text.content != gone),
+                "{gone:?} is no longer drawn in the header"
+            );
+        }
     }
 
-    /// The day begins after the hour, on every display and in every language.
-    ///
-    /// Both of them used to be given the whole width of the column, the hour
-    /// written from its left and the day from its right, and nothing said what
-    /// happened when the two of them wanted the same paper. What happened is
-    /// that they were printed through each other — reported on 2026-09-29
-    /// against a 1200×1920 screen standing on its side, where the column is a
-    /// share of a small *width* while the type on it is a share of a large
-    /// *height* (issue #11). The column has been widened on a display like that
-    /// since, which takes the collision from certain to merely close; this is
-    /// what takes it to impossible.
-    ///
-    /// The longest clock and the longest day the shell can be asked to write:
-    /// a twelve-hour hour, and the Portuguese date, which is the only one with
-    /// a word in the middle of it.
+    /// The date is centred in the column and fits inside it, on every display.
     #[test]
-    fn the_day_is_never_written_over_the_hour() {
+    fn the_day_is_centred_inside_the_column() {
         for (width, height) in [
             (1920.0, 1080.0),
-            // The reporter's two screens, the second standing on its side.
             (1200.0, 1920.0),
             (1080.0, 1920.0),
-            // A small nested window, and a very tall column.
             (800.0, 600.0),
             (1280.0, 1024.0),
             (3840.0, 2160.0),
         ] {
-            for (time, date) in [("15:18", "Tue 5 Aug"), ("12:45 PM", "qua. 28 de set.")] {
+            for date in ["Tuesday 1 December 2026", "quarta-feira 28 de setembro de 2026"] {
                 let mut guide = Guide::default();
                 guide.open();
                 guide.backdate_open(2.0);
-                let scene = guide_clock_scene(&guide, time, date, width, height);
-                let text = |content: &str| {
-                    scene
-                        .texts
-                        .iter()
-                        .find(|text| text.content == content)
-                        .unwrap_or_else(|| {
-                            panic!("{content:?} should head the column on {width}×{height}")
-                        })
-                };
-                let hour = text(time);
-                let day = text(date);
-                let ink = clock_run_width(time.chars(), &AllSlots) * hour.size;
-                assert!(
-                    day.x >= hour.x + ink,
-                    "{width}×{height}, {time:?} and {date:?}: the day starts at {} and the \
-                     hour runs to {}",
-                    day.x,
-                    hour.x + ink
-                );
-                assert!(
-                    day.max_width >= 0.0,
-                    "and the day is still given a box to be written in"
-                );
-                // Still one line: the day beside the hour, not under it.
-                assert!((day.y - hour.y).abs() < hour.size);
+                let scene = guide_clock_scene(&guide, "15:18", date, width, height);
+                let day = scene
+                    .texts
+                    .iter()
+                    .find(|text| text.content == date)
+                    .unwrap_or_else(|| panic!("{date:?} should head the column on {width}×{height}"));
+                assert_eq!(day.align, TextAlign::Center);
+                assert!(day.max_width > 0.0);
+                assert!(scene.texts.iter().all(|text| text.content != "15:18"));
             }
         }
     }
@@ -27362,7 +26867,7 @@ mod tests {
             scene
                 .texts
                 .iter()
-                .find(|t| t.content == "15:18")
+                .find(|t| t.content == "Tue 5 Aug")
                 .map(|t| t.color[3])
                 .expect("the sidebar header")
         };
@@ -27496,7 +27001,7 @@ mod tests {
         assert!(alpha(&at(1.0), "Cancel") > 0.5);
 
         // The sidebar dims as the panel comes out over it, not before.
-        assert!(alpha(&at(0.15), "15:18") > alpha(&at(1.0), "15:18"));
+        assert!(alpha(&at(0.15), "Tue 5 Aug") > alpha(&at(1.0), "Tue 5 Aug"));
     }
 
     /// The bug this exists to prevent: the start card is a miniature of the

@@ -2395,3 +2395,25 @@ privacy-reveal-notifications-question = Steam सूचनाओं का व�
 privacy-reveal-location-question = स्थान की जानकारी दिखाएँ?
 privacy-reveal-saved = यह सेटिंग तब तक चालू रहेगी जब तक आप इसे बदलेंगे नहीं।
 privacy-reveal-session = फिर से छिपाने या सत्र समाप्त होने तक दिखाई देगी।
+
+# The full date at the top of the menu column.
+date-long-day-sun = रविवार
+date-long-day-mon = सोमवार
+date-long-day-tue = मंगलवार
+date-long-day-wed = बुधवार
+date-long-day-thu = गुरुवार
+date-long-day-fri = शुक्रवार
+date-long-day-sat = शनिवार
+date-long-month-jan = जनवरी
+date-long-month-feb = फ़रवरी
+date-long-month-mar = मार्च
+date-long-month-apr = अप्रैल
+date-long-month-may = मई
+date-long-month-jun = जून
+date-long-month-jul = जुलाई
+date-long-month-aug = अगस्त
+date-long-month-sep = सितंबर
+date-long-month-oct = अक्टूबर
+date-long-month-nov = नवंबर
+date-long-month-dec = दिसंबर
+date-long = { $weekday }, { $day } { $month } { $year }

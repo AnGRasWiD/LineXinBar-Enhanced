@@ -2217,3 +2217,25 @@ privacy-reveal-notifications-question = 显示 Steam 通知详情？
 privacy-reveal-location-question = 显示位置信息？
 privacy-reveal-saved = 此设置将保持开启，直到你更改它。
 privacy-reveal-session = 信息将显示，直到再次隐藏或结束会话。
+
+# The full date at the top of the menu column.
+date-long-day-sun = 星期日
+date-long-day-mon = 星期一
+date-long-day-tue = 星期二
+date-long-day-wed = 星期三
+date-long-day-thu = 星期四
+date-long-day-fri = 星期五
+date-long-day-sat = 星期六
+date-long-month-jan = 一月
+date-long-month-feb = 二月
+date-long-month-mar = 三月
+date-long-month-apr = 四月
+date-long-month-may = 五月
+date-long-month-jun = 六月
+date-long-month-jul = 七月
+date-long-month-aug = 八月
+date-long-month-sep = 九月
+date-long-month-oct = 十月
+date-long-month-nov = 十一月
+date-long-month-dec = 十二月
+date-long = { $year }年{ $month }{ $day }日 { $weekday }

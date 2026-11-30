@@ -34,3 +34,5 @@ shell-the-colour-of-being-chosen = The color of being chosen
 shell-exactly-the-colour-sdr-showed = Exactly the color SDR showed
 night-light-nested-session = Nothing here owns a color ramp: the session is running inside another compositor, which owns what its window is tinted with
 hdr-no-display-or-pipeline = No connected display reports HDR, or the driver has no color pipeline to feed it
+
+date-long = { $weekday }, { $month } { $day }, { $year }

@@ -2402,3 +2402,25 @@ privacy-reveal-notifications-question = ¿Mostrar detalles en las notificaciones
 privacy-reveal-location-question = ¿Mostrar los datos de ubicación?
 privacy-reveal-saved = Este ajuste seguirá activado hasta que lo cambies.
 privacy-reveal-session = Visible hasta que la ocultes o termines la sesión.
+
+# The full date at the top of the menu column.
+date-long-day-sun = domingo
+date-long-day-mon = lunes
+date-long-day-tue = martes
+date-long-day-wed = miércoles
+date-long-day-thu = jueves
+date-long-day-fri = viernes
+date-long-day-sat = sábado
+date-long-month-jan = enero
+date-long-month-feb = febrero
+date-long-month-mar = marzo
+date-long-month-apr = abril
+date-long-month-may = mayo
+date-long-month-jun = junio
+date-long-month-jul = julio
+date-long-month-aug = agosto
+date-long-month-sep = septiembre
+date-long-month-oct = octubre
+date-long-month-nov = noviembre
+date-long-month-dec = diciembre
+date-long = { $weekday }, { $day } de { $month } de { $year }

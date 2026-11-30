@@ -7660,7 +7660,7 @@ impl Shell {
                     // user's hands, and those act on the display holding
                     // control. A second screen showing its own bar is not the
                     // one they would move.
-                    if focused { legend } else { None },
+                    if focused && panel.home_linear <= 0.0 { legend } else { None },
                 )
             };
             // Before anything else is done to it: the arrival is where the
@@ -7824,11 +7824,32 @@ impl Shell {
             // between the two is not seen; and not faded, because at the first
             // and the last frame the two are the same picture.
             if panel.home_linear > 0.0 {
+                // What is left of the start screen's legend while the menu's
+                // comes in on the same line.
+                let fading_legend = if focused {
+                    legend.map(|legend| {
+                        let crossing = if self.guide.is_showing() {
+                            (self.guide.age() / ui::GUIDE_SLIDE).clamp(0.0, 1.0)
+                        } else {
+                            1.0
+                        };
+                        let middle = ui::start_legend_middle(
+                            &self.guide,
+                            width as f32,
+                            height as f32,
+                            smoothstep(panel.home_linear),
+                        );
+                        (legend, 1.0 - crossing, middle)
+                    })
+                } else {
+                    None
+                };
                 let marks = ui::build_corner(
                     ui::Corner {
                         aside: if focused { friends_open } else { 0.0 },
                         ..corner
                     },
+                    fading_legend,
                     width as f32,
                     height as f32,
                     &Slots {
@@ -7839,6 +7860,7 @@ impl Shell {
                     },
                 );
                 scene.quads.extend(marks.quads);
+                scene.texts.extend(marks.texts);
             }
 
             // What is being installed, in the corner — drawn once, over the
@@ -48270,6 +48292,38 @@ fn wall_clock_face() -> Option<(String, String)> {
 
 /// Compact, translator-controlled date labels, and the time on whichever
 /// clock Settings > System > Clock is set to.
+fn long_date(tm: &libc::tm) -> String {
+    let weekdays = [
+        "date-long-day-sun",
+        "date-long-day-mon",
+        "date-long-day-tue",
+        "date-long-day-wed",
+        "date-long-day-thu",
+        "date-long-day-fri",
+        "date-long-day-sat",
+    ];
+    let months = [
+        "date-long-month-jan",
+        "date-long-month-feb",
+        "date-long-month-mar",
+        "date-long-month-apr",
+        "date-long-month-may",
+        "date-long-month-jun",
+        "date-long-month-jul",
+        "date-long-month-aug",
+        "date-long-month-sep",
+        "date-long-month-oct",
+        "date-long-month-nov",
+        "date-long-month-dec",
+    ];
+    let mut args = fluent_bundle::FluentArgs::new();
+    args.set("weekday", i18n::text(weekdays[tm.tm_wday.clamp(0, 6) as usize]));
+    args.set("month", i18n::text(months[tm.tm_mon.clamp(0, 11) as usize]));
+    args.set("day", tm.tm_mday.to_string());
+    args.set("year", (tm.tm_year + 1900).to_string());
+    i18n::format("date-long", &args)
+}
+
 fn clock_face(tm: &libc::tm) -> (String, String) {
     let weekdays = [
         "date-sun", "date-mon", "date-tue", "date-wed", "date-thu", "date-fri", "date-sat",
@@ -48290,7 +48344,7 @@ fn clock_face(tm: &libc::tm) -> (String, String) {
             tm.tm_hour.clamp(0, 23) as u32,
             tm.tm_min.clamp(0, 59) as u32,
         ),
-        i18n::format("date-short", &args),
+        long_date(tm),
     )
 }
 
@@ -52870,17 +52924,17 @@ mod input_tests {
     fn the_sidebars_header_reads_as_a_time_and_a_day() {
         let (time, date) = clock_face(&at(15, 18, 2, 5, 7));
         assert_eq!(time, "15:18");
-        assert_eq!(date, "Tue 5 Aug");
+        assert_eq!(date, "Tuesday 5 August 1900");
 
         // Midnight is `0:04`, not `00:04` — the corner clock has always
         // written it that way and the header should not disagree with it.
         let (time, date) = clock_face(&at(0, 4, 0, 1, 0));
         assert_eq!(time, "0:04");
-        assert_eq!(date, "Sun 1 Jan");
+        assert_eq!(date, "Sunday 1 January 1900");
 
         // The longest the day can get. It shares the clock's line, so this is
         // the string the sidebar has to have room for beside the time.
-        assert_eq!(clock_face(&at(9, 0, 3, 28, 8)).1, "Wed 28 Sep");
+        assert_eq!(clock_face(&at(9, 0, 3, 28, 8)).1, "Wednesday 28 September 1900");
 
         // Out-of-range fields come from a `tm` this did not fill in; a header
         // is not worth a panic over one.

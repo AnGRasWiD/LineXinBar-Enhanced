@@ -2519,3 +2519,25 @@ privacy-reveal-notifications-question = Показать подробности 
 privacy-reveal-location-question = Показать сведения о местоположении?
 privacy-reveal-saved = Настройка останется включённой, пока вы её не измените.
 privacy-reveal-session = Видны до повторного скрытия или завершения сеанса.
+
+# The full date at the top of the menu column.
+date-long-day-sun = воскресенье
+date-long-day-mon = понедельник
+date-long-day-tue = вторник
+date-long-day-wed = среда
+date-long-day-thu = четверг
+date-long-day-fri = пятница
+date-long-day-sat = суббота
+date-long-month-jan = января
+date-long-month-feb = февраля
+date-long-month-mar = марта
+date-long-month-apr = апреля
+date-long-month-may = мая
+date-long-month-jun = июня
+date-long-month-jul = июля
+date-long-month-aug = августа
+date-long-month-sep = сентября
+date-long-month-oct = октября
+date-long-month-nov = ноября
+date-long-month-dec = декабря
+date-long = { $weekday }, { $day } { $month } { $year }
