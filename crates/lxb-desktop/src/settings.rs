@@ -18502,9 +18502,13 @@ mod tests {
             assert!(!written, "nothing about a device belongs in the file");
 
             // Nor does it appear in what the file would be if something else
-            // were written a moment later.
+            // were written a moment later. A *sound* device, that is: the file
+            // has a key about Steam's controller rules, which is a device of
+            // another kind and is the file's to keep.
             let body = toml::to_string_pretty(&stored()).unwrap();
-            assert!(!body.contains("device"), "{body}");
+            for key in ["output-device", "input-device", "sound-device", "test_output"] {
+                assert!(!body.contains(key), "{key} is in the file: {body}");
+            }
 
             // And the mark has not moved here: the listing is the sound
             // server's answer, and this module does not edit it on the way
