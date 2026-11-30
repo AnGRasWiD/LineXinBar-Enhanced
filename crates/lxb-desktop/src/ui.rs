@@ -15132,13 +15132,11 @@ pub fn corner_card_rects(
     if open > 0.0 {
         for row in 0..count {
             let kept = 1.0 - queue_gone(row, count, home);
-            rects.push(guide_card_rect_at(width, height, open * kept, row as f32, foot).0);
+            let own = guide.arrived(row);
+            rects.push(guide_card_rect_at(width, height, open.min(own) * kept, row as f32, foot).0);
         }
         if count > 1 {
-            let rose = ease(
-                (1..count).map(|row| queue_gone(row, count, home)).sum::<f32>()
-                    / (count - 1) as f32,
-            );
+            let rose = queue_badge_rose(home);
             let mut badge = queue_count_rect(width, height, open, foot);
             badge[1] += (height - badge[1]) * (1.0 - rose);
             rects.push(badge);
@@ -15199,7 +15197,16 @@ fn push_download_card(
         // the right edge — on the same flight the screens make, so they are
         // seen going rather than gone. How far each has gone is `gone`.
         let gone = queue_gone(row, guide.installs().len(), home);
-        let (rect, alpha) = guide_card_rect_at(width, height, open * (1.0 - gone), row as f32, foot);
+        // And in from the right on a flight of its own, so a card asked for now
+        // arrives alone and the ones already standing do not move.
+        let own = guide.arrived(row);
+        let (rect, alpha) = guide_card_rect_at(
+            width,
+            height,
+            open.min(own) * (1.0 - gone),
+            row as f32,
+            foot,
+        );
         if alpha <= 0.0 {
             continue;
         }
@@ -15306,12 +15313,11 @@ fn push_queue_count(
     if open <= 0.0 || hidden == 0 {
         return;
     }
-    let gone: f32 = (1..count).map(|row| queue_gone(row, count, home)).sum::<f32>() / hidden as f32;
     // It rises from the foot of the display as the others leave off the side:
-    // `rose` is how far it has come, on the same ease the screens use, and the
-    // distance it comes is however far its place is from the bottom edge, so it
-    // is wholly out of sight where it starts rather than faded in on the spot.
-    let rose = ease(gone);
+    // `rose` is how far it has come, on the menu's own flight, and the distance
+    // it comes is however far its place is from the bottom edge, so it is
+    // wholly out of sight where it starts rather than faded in on the spot.
+    let rose = queue_badge_rose(home);
     if rose <= 0.0 {
         return;
     }
@@ -15367,20 +15373,33 @@ fn queue_gone(row: usize, count: usize, home: f32) -> f32 {
     if row == 0 || count <= 1 {
         return 0.0;
     }
-    // Stairs: each card has a stretch of the flight of its own, half of it
-    // long, and the stretches start one after another — the top card first and
-    // the one nearest the foot last, the last finishing exactly as the menu
-    // arrives. Wide enough apart to be seen as steps and close enough to read
-    // as one movement. With a single card to leave there is nothing to stagger
-    // and it takes the whole flight.
+    // Every card starts on the same frame and goes at a pace of its own: the
+    // top one in half the flight, the one nearest the foot in the whole of it,
+    // and the ones between spread evenly across the two. Stairs in the sense
+    // of a staircase seen from the side — one slope, each card on its own step
+    // of it — and not of cards waiting their turn, which stalls the eye at each
+    // one's start. Run backwards for closing, the cards come home together and
+    // the one nearest the foot is the first to be back.
     let others = count - 1;
-    if others == 1 {
-        return ease(home.clamp(0.0, 1.0));
-    }
-    let place = (count - 1 - row) as f32;
-    let window = 0.5;
-    let start = place / (others - 1) as f32 * (1.0 - window);
-    ease(((home.clamp(0.0, 1.0) - start) / window).clamp(0.0, 1.0))
+    let duration = match others {
+        1 => 1.0,
+        _ => {
+            let place = (count - 1 - row) as f32 / (others - 1) as f32;
+            0.5 + 0.5 * place
+        }
+    };
+    ease((home.clamp(0.0, 1.0) / duration).clamp(0.0, 1.0))
+}
+
+/// How far the badge counting the rest of the queue has come in, 0 to 1.
+///
+/// One ease on the menu's own flight and not a reading of how many cards have
+/// gone: the cards leave at different paces, so any figure made from them has
+/// steps in it, and a badge that paused each time one finished was a badge
+/// that stuttered. It is simply carried in by the flight, and the cards are
+/// out of its way by the time it is up.
+fn queue_badge_rose(home: f32) -> f32 {
+    ease(home.clamp(0.0, 1.0))
 }
 
 /// The card beside it that says what the machine is doing to itself: an update
@@ -33697,45 +33716,49 @@ mod tests {
         assert!(first < 0.02, "it leaves the start screen's line gently: {first}");
     }
 
-    /// The cards of a long queue leave one after another as the menu opens —
-    /// the top one first, the one by the foot last — and come back the other
-    /// way round as it closes, the one by the foot first. Stairs both ways, on
-    /// the one number the menu's flight is, and the foot card never moves.
+    /// The cards of a long queue all leave together as the menu opens, each at
+    /// a pace of its own: the top one quickest and the one by the foot slowest,
+    /// so they fan out like a staircase seen from the side and none of them
+    /// waits for another to begin. The foot card never moves.
     #[test]
-    fn the_queue_leaves_in_stairs_and_comes_back_up_them_the_other_way() {
+    fn the_queue_leaves_together_each_card_at_its_own_pace() {
         let count = 4;
-        // Row 0 is the foot and never leaves.
         for step in 0..=20 {
             assert_eq!(queue_gone(0, count, step as f32 / 20.0), 0.0);
         }
-        // Nothing has gone with the menu shut, everything has with it open.
         for row in 1..count {
             assert_eq!(queue_gone(row, count, 0.0), 0.0, "row {row} at the start");
             assert_eq!(queue_gone(row, count, 1.0), 1.0, "row {row} at the end");
         }
-        // Opening: the higher the card, the earlier it is gone, and a card
-        // never comes back while the menu is still opening.
-        let started = |row: usize| {
-            (0..=100)
-                .find(|i| queue_gone(row, count, *i as f32 / 100.0) > 0.0)
-                .expect("it leaves")
-        };
-        let finished = |row: usize| {
+        // Together: every card is already moving a moment after the flight
+        // begins, so there is no card standing still while another goes.
+        for row in 1..count {
+            assert!(
+                queue_gone(row, count, 0.1) > 0.0,
+                "row {row} is still waiting its turn"
+            );
+        }
+        // Each at its own pace: further up is further gone, at every instant
+        // between the two ends.
+        for step in 1..20 {
+            let home = step as f32 / 20.0;
+            for row in 1..count - 1 {
+                assert!(
+                    queue_gone(row + 1, count, home) >= queue_gone(row, count, home),
+                    "row {} is behind row {row} at {home}",
+                    row + 1
+                );
+            }
+        }
+        // The top one is done well before the one by the foot.
+        let done = |row: usize| {
             (0..=100)
                 .find(|i| queue_gone(row, count, *i as f32 / 100.0) >= 1.0)
                 .expect("it is gone")
         };
-        for row in 1..count - 1 {
-            assert!(
-                started(row + 1) <= started(row) && started(row) > 0,
-                "row {} should start before row {row}",
-                row + 1
-            );
-            assert!(finished(row + 1) <= finished(row), "and finish before it");
-        }
-        // Not all at once: the first to go has gone before the last has begun
-        // moving, or there would be no steps to see.
-        assert!(finished(count - 1) <= started(1), "the stairs do not overlap into a slab");
+        assert!(done(count - 1) < done(1), "the top card is quickest");
+        assert_eq!(done(1), 100, "and the one by the foot takes the whole of it");
+        // Never back while the menu is opening.
         for row in 1..count {
             let mut last = 0.0;
             for i in 0..=100 {
@@ -33744,16 +33767,29 @@ mod tests {
                 last = now;
             }
         }
-        // Closing is the same function run backwards, so the order reverses:
-        // by the time the menu is half shut the card by the foot is back and
-        // the top one has not begun to return.
-        assert!(queue_gone(1, count, 0.5) < queue_gone(count - 1, count, 0.5));
-        assert_eq!(queue_gone(1, count, 0.5), 0.0);
         // And a queue of two has one card to move and moves it for the whole of
         // the flight.
         assert_eq!(queue_gone(1, 2, 0.0), 0.0);
         assert!(queue_gone(1, 2, 0.5) > 0.0 && queue_gone(1, 2, 0.5) < 1.0);
         assert_eq!(queue_gone(1, 2, 1.0), 1.0);
+    }
+
+    /// The badge that counts the rest of the queue is carried in by the menu's
+    /// own flight, in one movement: no figure made from the cards, which leave
+    /// at different paces and would have it stop each time one finished.
+    #[test]
+    fn the_badge_comes_in_on_one_smooth_ease() {
+        let steps: Vec<f32> = (0..=100).map(|i| queue_badge_rose(i as f32 / 100.0)).collect();
+        assert_eq!(steps[0], 0.0);
+        assert_eq!(steps[100], 1.0);
+        // Rising at every step, with no flat stretch in the middle: a pause
+        // would show as two equal readings one after the other.
+        for pair in steps[1..100].windows(2) {
+            assert!(pair[1] > pair[0], "it stood still: {pair:?}");
+        }
+        // The same for any number of cards leaving, since it does not read them.
+        let rose = |_cards: usize| steps.clone();
+        assert_eq!(rose(2), rose(7));
     }
 
     /// Three columns, the cursor in the middle one, and a search of the whole

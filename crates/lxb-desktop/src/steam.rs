@@ -1013,6 +1013,21 @@ impl Coming {
         }
     }
 
+    /// Which install this card is about, for telling one from another across
+    /// frames while its words and its bar change under it.
+    ///
+    /// By who it is and what is being done to it — never by how far it has
+    /// got, which is what moves every couple of seconds and would have a card
+    /// look like a new one each time.
+    pub fn key(&self) -> String {
+        let whose = match &self.whose {
+            Whose::Steam(app_id) => format!("steam:{app_id}"),
+            Whose::Epic { app_name, .. } => format!("epic:{app_name}"),
+            Whose::Launcher { mark } => format!("launcher:{mark}"),
+        };
+        format!("{whose}:{}", self.name)
+    }
+
     /// What the card's one line says.
     ///
     /// A verb in front of a name — "Downloading Among Us" — for a game. A

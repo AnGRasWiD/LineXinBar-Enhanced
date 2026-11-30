@@ -590,6 +590,11 @@ pub struct Guide {
     /// has to go on saying what it said until it has gone. Emptied in
     /// [`Guide::animate_download`], which is the only place that may.
     installs: Vec<crate::steam::Coming>,
+    /// How far in each of those cards is, by what it is about: 0 where it has
+    /// only just been asked for and 1 settled. A card of its own flight and not
+    /// the queue's, so a new one flies in from the right while the ones already
+    /// standing stay where they are. Pruned with the cards.
+    arrived: std::collections::BTreeMap<String, f32>,
     /// Whether the shell still wants that card. The target below eases to it.
     download_wanted: bool,
     /// How far the download card is in: 0 gone, 1 fully arrived. A position and
@@ -1321,9 +1326,24 @@ impl Guide {
             return;
         }
         if self.installs != installs {
+            // A card seen for the first time starts out of sight, off the right
+            // edge, and the ones already here are left as they are.
+            for coming in &installs {
+                self.arrived.entry(coming.key()).or_insert(0.0);
+            }
             self.installs = installs;
         }
         self.download_wanted = true;
+    }
+
+    /// How far in the card at `row` is, on its own flight, 0 to 1.
+    ///
+    /// Not [`Guide::download`], which is the whole queue's — the cards arrive
+    /// one at a time, each as it is asked for.
+    pub fn arrived(&self, row: usize) -> f32 {
+        self.installs
+            .get(row)
+            .map_or(0.0, |coming| self.arrived.get(&coming.key()).copied().unwrap_or(1.0))
     }
 
     /// Advance the download card by `dt` and say how far in it is.
@@ -1341,8 +1361,15 @@ impl Guide {
         } else {
             (self.download_linear - step).max(target)
         };
+        // Each card on its own flight, so a new one comes in from the right
+        // while the others stand. They go the way they came with the queue.
+        let each = dt / ARRIVING_FLIGHT;
+        for share in self.arrived.values_mut() {
+            *share = (*share + each).min(1.0);
+        }
         if !self.download_wanted && self.download_linear <= 0.0 {
             self.installs.clear();
+            self.arrived.clear();
         }
         self.download_linear
     }
@@ -1355,6 +1382,7 @@ impl Guide {
     /// frames it needs to arrive in.
     pub fn download_is_moving(&self) -> bool {
         self.download_linear != if self.download_wanted { 1.0 } else { 0.0 }
+            || self.arrived.values().any(|share| *share < 1.0)
     }
 
     /// How far the card about the machine's own work has arrived, 0 to 1.
@@ -3832,6 +3860,40 @@ mod tests {
         }
         assert!(guide.installs().is_empty());
         assert!(!guide.download_is_moving());
+    }
+
+    /// A card asked for while others are already standing comes in from the
+    /// right on a flight of its own, and the ones that were there do not move.
+    #[test]
+    fn a_new_card_comes_in_alone_while_the_others_stand() {
+        let mut guide = Guide::default();
+        guide.set_installs(vec![coming(945360, "Among Us", Some(0.33))]);
+        while guide.animate_download(0.05) < 1.0 {}
+        while guide.download_is_moving() {
+            guide.animate_download(0.05);
+        }
+        assert_eq!(guide.arrived(0), 1.0, "the first has long since arrived");
+
+        guide.set_installs(vec![
+            coming(945360, "Among Us", Some(0.40)),
+            coming(504230, "Celeste", None),
+        ]);
+        assert_eq!(guide.arrived(0), 1.0, "the one standing does not start over");
+        assert_eq!(guide.arrived(1), 0.0, "the new one is out of sight to begin with");
+        guide.animate_download(ARRIVING_FLIGHT * 0.5);
+        assert_eq!(guide.arrived(0), 1.0);
+        assert!(guide.arrived(1) > 0.0 && guide.arrived(1) < 1.0, "and on its way in");
+        while guide.download_is_moving() {
+            guide.animate_download(0.05);
+        }
+        assert_eq!(guide.arrived(1), 1.0);
+
+        // A percentage on a card that is already up is not a new card.
+        guide.set_installs(vec![
+            coming(945360, "Among Us", Some(0.50)),
+            coming(504230, "Celeste", Some(0.1)),
+        ]);
+        assert_eq!(guide.arrived(1), 1.0, "a percentage does not fly it in again");
     }
 
     /// A percentage arriving does not restart the way in.
