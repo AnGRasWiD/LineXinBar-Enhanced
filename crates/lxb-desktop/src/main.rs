@@ -7745,6 +7745,34 @@ impl Shell {
                 let behind = backdrop_blur;
                 let cards_at = ui::card_foot(width as f32, height as f32, panel.home_linear);
                 let home_flight = panel.home_linear;
+                // How many fit, under the bubbles that are standing: they are
+                // what somebody has just been told, and the cards go below
+                // them in the same column and give up places before they
+                // cover one. Worked out from the bubbles' own layout, which
+                // needs no icon and no word measured — only how many lines,
+                // and where each is in its flight.
+                let places = {
+                    let bubbles: Vec<ui::ToastCard> = self
+                        .notifications
+                        .toasts()
+                        .iter()
+                        .map(|toast| ui::ToastCard {
+                            title: "",
+                            body: "",
+                            body_lines: self
+                                .toast_lines
+                                .get(&toast.about.id)
+                                .copied()
+                                .unwrap_or(1),
+                            icon: None,
+                            glyph: None,
+                            stage: toast.stage(),
+                            progress: toast.progress(),
+                        })
+                        .collect();
+                    let above = ui::toasts_bottom(&bubbles, width as f32, height as f32);
+                    ui::queue_places(height as f32, cards_at, above)
+                };
                 let mut cards = ui::Scene::default();
                 ui::push_corner_cards(
                     &mut cards,
@@ -7761,6 +7789,7 @@ impl Shell {
                     height as f32,
                     cards_at,
                     home_flight,
+                    places,
                 );
                 for rect in ui::corner_card_rects(
                     &self.guide,
@@ -7768,6 +7797,7 @@ impl Shell {
                     height as f32,
                     cards_at,
                     home_flight,
+                    places,
                 ) {
                     scene.hide_text_behind(rect);
                 }

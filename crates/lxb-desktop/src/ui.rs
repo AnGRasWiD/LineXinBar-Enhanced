@@ -14782,6 +14782,23 @@ fn toast_layout(cards: &[ToastCard], width: f32, height: f32) -> Vec<([f32; 4], 
     placed
 }
 
+/// How far down the display the bubbles reach, as they stand — the lowest edge
+/// of the lowest, counting a bubble on its way out for the room it still holds.
+///
+/// What the install cards stand under: the bubbles are what somebody has just
+/// been told and come first, and the cards go below them, in the same column.
+pub fn toasts_bottom(cards: &[ToastCard], width: f32, height: f32) -> f32 {
+    let gap = TOAST_GAP * guide_scale(height);
+    toast_layout(cards, width, height)
+        .iter()
+        .zip(cards)
+        .map(|((rect, _), card)| {
+            let (_, _, slot) = toast_flight(card.stage, card.progress, 0.0);
+            rect[1] + rect[3] * slot.max(0.0)
+        })
+        .fold(toast_top(height) - gap, f32::max)
+}
+
 /// Where the badge that counts the bubbles waiting for a place stands: a square
 /// below the last bubble, at the right edge on the same inset, with the
 /// bubbles' own gap between. `arrived` is how far in it has come, 0 off the
@@ -14802,14 +14819,7 @@ pub fn toast_overflow_rect(
     // Under the last of them, as it stands: a bubble on its way out is still
     // counted for the room it holds, so the badge does not jump up the moment
     // one begins to leave, but follows it as it gives the room back.
-    let below = toast_layout(cards, width, height)
-        .iter()
-        .zip(cards)
-        .map(|((rect, _), card)| {
-            let (_, _, slot) = toast_flight(card.stage, card.progress, 0.0);
-            rect[1] + rect[3] * slot.max(0.0)
-        })
-        .fold(toast_top(height) - gap, f32::max);
+    let below = toasts_bottom(cards, width, height);
     let travel = side + inset * 2.0;
     let (offset, _, _) = toast_flight(
         crate::notify::Stage::In,
@@ -15125,11 +15135,12 @@ pub fn corner_card_rects(
     height: f32,
     foot: f32,
     home: f32,
+    places: usize,
 ) -> Vec<[f32; 4]> {
     let mut rects = Vec::new();
     let count = guide.cards().count();
     for (index, (_, flight, row)) in guide.cards().enumerate() {
-        if index >= MAX_QUEUE_CARDS {
+        if index >= places {
             break;
         }
         let kept = 1.0 - queue_gone(index, count, home);
@@ -15138,7 +15149,7 @@ pub fn corner_card_rects(
                 width,
                 height,
                 flight * kept,
-                row.min(MAX_QUEUE_CARDS as f32),
+                row.min(places as f32),
                 foot,
             )
             .0,
@@ -15153,9 +15164,9 @@ pub fn corner_card_rects(
         rects.push(badge);
     }
     // And the one over the stack, which says how many never fitted.
-    if count > MAX_QUEUE_CARDS && ease(home.clamp(0.0, 1.0)) < 1.0 {
+    if count > places && ease(home.clamp(0.0, 1.0)) < 1.0 {
         let side = TOAST_HEIGHT * guide_scale(height) * 0.5;
-        let top = guide_card_rect_at(width, height, 1.0, MAX_QUEUE_CARDS as f32 - 1.0, foot).0;
+        let top = guide_card_rect_at(width, height, 1.0, places as f32 - 1.0, foot).0;
         rects.push([
             width - ARRIVING_INSET * guide_scale(height) - side,
             top[1] - TOAST_GAP * guide_scale(height) - side,
@@ -15202,6 +15213,7 @@ fn push_download_card(
     height: f32,
     foot: f32,
     home: f32,
+    places: usize,
     scale: f32,
 ) {
     let count = guide.cards().count();
@@ -15221,12 +15233,12 @@ fn push_download_card(
             width,
             height,
             flight * (1.0 - gone),
-            row.min(MAX_QUEUE_CARDS as f32),
+            row.min(places as f32),
             foot,
         );
         // Past the last of the places the stack has, a card is not drawn: the
-        // badge says it is there. See [`MAX_QUEUE_CARDS`].
-        if alpha <= 0.0 || index >= MAX_QUEUE_CARDS {
+        // badge says it is there. See [`queue_places`].
+        if alpha <= 0.0 || index >= places {
             continue;
         }
         let (picture, glyph) = match &coming.whose {
@@ -15281,12 +15293,13 @@ pub fn push_corner_cards(
     height: f32,
     foot: f32,
     home: f32,
+    places: usize,
 ) {
     let scale = guide_scale(height);
-    push_download_card(scene, guide, slots, behind, time, width, height, foot, home, scale);
+    push_download_card(scene, guide, slots, behind, time, width, height, foot, home, places, scale);
     push_working_card(scene, guide, slots, behind, time, width, height, foot, home, scale);
     push_queue_count(scene, guide, behind, width, height, foot, home, slots, scale);
-    push_queue_overflow(scene, guide, behind, width, height, foot, home, slots, scale);
+    push_queue_overflow(scene, guide, behind, width, height, foot, home, places, slots, scale);
 }
 
 /// Where the small badge that counts the rest of the queue stands: to the left
@@ -15326,11 +15339,12 @@ fn push_queue_overflow(
     height: f32,
     foot: f32,
     home: f32,
+    places: usize,
     slots: &dyn SlotLookup,
     scale: f32,
 ) {
     let count = guide.cards().count();
-    let past = count.saturating_sub(MAX_QUEUE_CARDS);
+    let past = count.saturating_sub(places);
     // Not in the menu, where the other badge counts what has left the stack.
     let shown = 1.0 - ease(home.clamp(0.0, 1.0));
     if past == 0 || shown <= 0.0 {
@@ -15340,11 +15354,11 @@ fn push_queue_overflow(
     let side = TOAST_HEIGHT * scale * 0.5;
     let inset = ARRIVING_INSET * scale;
     // Above the top card standing, and flush with its right edge.
-    let top = guide_card_rect_at(width, height, 1.0, MAX_QUEUE_CARDS as f32 - 1.0, foot).0;
+    let top = guide_card_rect_at(width, height, 1.0, places as f32 - 1.0, foot).0;
     let travel = side + inset * 2.0;
     let arrived = guide
         .cards()
-        .nth(MAX_QUEUE_CARDS)
+        .nth(places)
         .map_or(0.0, |(_, flight, _)| flight);
     let (offset, alpha, _) = toast_flight(crate::notify::Stage::In, arrived * shown, travel);
     if alpha <= 0.0 {
@@ -15455,6 +15469,25 @@ fn push_queue_count(
         cut: Cut::Tail,
         mono: false,
     });
+}
+
+/// How many of the queue's cards fit on the display under the bubbles that are
+/// standing, down to the foot they stand on.
+///
+/// [`MAX_QUEUE_CARDS`] at most, and fewer where the display is short or the
+/// bubbles above are many: the bubbles are what somebody has just been told and
+/// the cards are what is going on, and when the two cannot both be whole it is
+/// the cards that give up a place, counted by the square. Never fewer than one,
+/// because one card is the whole of what there is to say that something is being
+/// installed. `above` is how far down the display the lowest bubble reaches.
+pub fn queue_places(height: f32, foot: f32, above: f32) -> usize {
+    let scale = guide_scale(height);
+    let card = TOAST_HEIGHT * scale;
+    let gap = TOAST_GAP * scale;
+    // Room for the bubbles' own badge too, which stands under them, and a gap.
+    let room = foot - (above + gap + card * 0.5 + gap);
+    let fit = ((room + gap) / (card + gap)).floor().max(0.0) as usize;
+    fit.clamp(1, MAX_QUEUE_CARDS)
 }
 
 /// How many cards the queue shows at once. More than that are in the queue and
@@ -24639,6 +24672,7 @@ mod tests {
             height,
             card_foot(width, height, 1.0),
             1.0,
+            MAX_QUEUE_CARDS,
         );
         scene.quads.extend(cards.quads);
         scene.texts.extend(cards.texts);
@@ -33556,6 +33590,7 @@ mod tests {
                 height,
                 card_foot(width, height, 0.0),
                 0.0,
+                MAX_QUEUE_CARDS,
             );
             scene
         };
@@ -33598,6 +33633,7 @@ mod tests {
                 height,
                 card_foot(width, height, 1.0),
                 1.0,
+                MAX_QUEUE_CARDS,
             );
             scene
         };
@@ -33771,13 +33807,14 @@ mod tests {
             1080.0,
             foot,
             1.0,
+            MAX_QUEUE_CARDS,
         ) {
             scene.hide_text_behind(rect);
         }
         assert!(scene.texts.is_empty(), "wholly behind it, so wholly gone");
 
         // And a card that is not on screen takes nothing away.
-        assert!(corner_card_rects(&Guide::default(), 1920.0, 1080.0, foot, 1.0).is_empty());
+        assert!(corner_card_rects(&Guide::default(), 1920.0, 1080.0, foot, 1.0, MAX_QUEUE_CARDS).is_empty());
     }
 
     /// The cards ride between the start screen's line and the guide's own on
@@ -33877,6 +33914,50 @@ mod tests {
         assert_eq!(queue_gone(1, 2, 1.0), 1.0);
     }
 
+    /// The cards stand under the bubbles, and give up places before they would
+    /// cover one: the lower the bubbles reach, the fewer cards there are room
+    /// for — never none, and never more than five.
+    #[test]
+    fn the_cards_stand_under_the_bubbles_and_give_up_places_for_them() {
+        let height = 1080.0;
+        let foot = card_foot(1920.0, height, 0.0);
+        let bubble = |lines: u8| ToastCard {
+            title: "",
+            body: "",
+            body_lines: lines,
+            icon: None,
+            glyph: None,
+            stage: crate::notify::Stage::Sitting,
+            progress: 0.0,
+        };
+        let places = |bubbles: &[ToastCard]| {
+            queue_places(height, foot, toasts_bottom(bubbles, 1920.0, height))
+        };
+        let none = places(&[]);
+        let one = places(&[bubble(1)]);
+        let three = places(&[bubble(1), bubble(1), bubble(1)]);
+        let tall = places(&[bubble(3), bubble(3), bubble(3)]);
+        assert!(none <= MAX_QUEUE_CARDS && none >= one, "{none} then {one}");
+        assert!(one >= three && three >= tall, "{one} {three} {tall}");
+        assert!(tall >= 1, "at least one card, however many bubbles");
+        // And the lowest bubble really is above the top card.
+        let bubbles = [bubble(1), bubble(1), bubble(1)];
+        let bottom = toasts_bottom(&bubbles, 1920.0, height);
+        let top_card = guide_card_rect_at(
+            1920.0,
+            height,
+            1.0,
+            places(&bubbles) as f32 - 1.0,
+            foot,
+        )
+        .0;
+        assert!(
+            top_card[1] > bottom,
+            "the top card ({}) is under the lowest bubble ({bottom})",
+            top_card[1]
+        );
+    }
+
     /// At most five cards stand on the start screen, and the ones past them are
     /// counted by a square over the stack instead of drawn.
     #[test]
@@ -33913,6 +33994,7 @@ mod tests {
             height,
             foot,
             0.0,
+            MAX_QUEUE_CARDS,
         );
         let titles = scene
             .texts
@@ -33925,7 +34007,7 @@ mod tests {
             "and a square says that three more are in the queue"
         );
         assert_eq!(
-            corner_card_rects(&guide, width, height, foot, 0.0).len(),
+            corner_card_rects(&guide, width, height, foot, 0.0, MAX_QUEUE_CARDS).len(),
             MAX_QUEUE_CARDS + 1,
             "and the words under the five and the square are taken away"
         );
