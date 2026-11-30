@@ -7244,7 +7244,7 @@ impl Shell {
             }
             let step = dt / HOME_FLIGHT;
             // The main window grows back while the column is still leaving.
-            let home_target = if menu_here && self.guide.is_menu() { 1.0 } else { 0.0 };
+            let home_target = if menu_here && (self.guide.is_menu() || self.guide.aiming()) { 1.0 } else { 0.0 };
             panel.home_linear = approach(panel.home_linear, home_target, step);
             // The wallpaper stays as it is in panel mode: no blur comes in.
             panel.blur_linear = approach(panel.blur_linear, 0.0, step);
@@ -7773,7 +7773,7 @@ impl Shell {
                     });
                     // Leaving, the window it points at is the miniature itself,
                     // growing back to full size.
-                    let card_rect = if self.guide.is_menu() { guide_highlight } else { Some(bar_rect) };
+                    let card_rect = if self.guide.is_menu() || self.guide.aiming() { guide_highlight } else { Some(bar_rect) };
                     let card = card_rect.map(|card| {
                         (
                             ui::grown(card, grow + 2.0, h),
@@ -7781,7 +7781,9 @@ impl Shell {
                         )
                     });
                     let on_cards =
-                        self.guide.pane() == guide::Pane::Windows || !self.guide.is_menu();
+                        self.guide.pane() == guide::Pane::Windows
+                            || self.guide.aiming()
+                            || !self.guide.is_menu();
                     let mix = self
                         .guide
                         .animate_ball([if on_cards { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0], dt)[0]

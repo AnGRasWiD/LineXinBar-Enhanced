@@ -518,6 +518,9 @@ const ARRIVING_FLIGHT: f32 = MEDIA_FLIGHT;
 /// How long the column takes to leave once the menu is put away: the time it
 /// takes to come in, so the two read as one movement and its reverse.
 pub const GUIDE_CLOSE: f32 = 0.28;
+/// How long the outline takes to land on the window the menu is going back to,
+/// before that window grows and the column leaves.
+pub const GUIDE_AIM: f32 = 0.18;
 
 /// One card of the install queue: what it says, and where it is in its own
 /// coming and going.
@@ -709,6 +712,9 @@ impl Guide {
     /// the first: everything that slides, fades or lifts with the menu's age
     /// does so on the way out as well, without being told.
     pub fn age(&self) -> f32 {
+        if self.aiming() {
+            return GUIDE_CLOSE;
+        }
         if let Some(gone) = self.leaving() {
             return GUIDE_CLOSE * (1.0 - gone);
         }
@@ -722,7 +728,7 @@ impl Guide {
     /// which is what a press is answered by and is false the moment the menu is
     /// put away.
     pub fn is_showing(&self) -> bool {
-        self.is_menu() || self.leaving().is_some()
+        self.is_menu() || self.aiming() || self.leaving().is_some()
     }
 
     /// Replay the entrance animation without resetting what is selected —
@@ -1810,8 +1816,15 @@ impl Guide {
     /// column comes in on, run the other way.
     pub fn leaving(&self) -> Option<f32> {
         let at = self.closed_at?;
-        let gone = at.elapsed().as_secs_f32() / GUIDE_CLOSE;
+        let gone = (at.elapsed().as_secs_f32() - GUIDE_AIM).max(0.0) / GUIDE_CLOSE;
         (gone < 1.0).then_some(gone)
+    }
+
+    /// Whether the menu has been put away but the outline is still on its way
+    /// to the window that is about to grow.
+    pub fn aiming(&self) -> bool {
+        self.closed_at
+            .is_some_and(|at| at.elapsed().as_secs_f32() < GUIDE_AIM)
     }
 
 
@@ -4025,7 +4038,11 @@ mod tests {
         assert!(guide.is_showing(), "but it is still drawn, on its way out");
         let first = guide.age();
         assert!(first > GUIDE_CLOSE * 0.9, "it leaves from where it stood: {first}");
-        std::thread::sleep(std::time::Duration::from_millis(120));
+        assert!(guide.aiming(), "first the outline lands on its window");
+        std::thread::sleep(std::time::Duration::from_millis(
+            (GUIDE_AIM * 1000.0) as u64 + 120,
+        ));
+        assert!(!guide.aiming());
         let part = guide.age();
         assert!(part < first && part > 0.0, "and the age runs back: {first} -> {part}");
         std::thread::sleep(std::time::Duration::from_millis(250));
