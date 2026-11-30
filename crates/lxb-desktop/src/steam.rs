@@ -2058,6 +2058,7 @@ impl Steam {
     /// any more. The raw words, which [`crate::i18n::builtin`] turns into the
     /// shell's own — see [`Steam::setup_phase`], where the mapping is written
     /// down.
+    #[cfg(test)]
     pub fn setup_card_verb(&self) -> Option<&'static str> {
         Self::setup_card_key(self.setting_up.as_ref()?)
     }

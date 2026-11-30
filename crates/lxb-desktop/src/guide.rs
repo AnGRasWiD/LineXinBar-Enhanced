@@ -136,7 +136,9 @@ pub enum Item {
     /// Present only while something is playing. See [`Guide::animate_media`]
     /// for what "only while" means at the two ends of it.
     Media,
-    /// Dismiss the overlay and go back to whatever was underneath.
+    /// Dismiss the overlay and go back to whatever was underneath. No longer a
+    /// row of the column: the button that opened the menu closes it.
+    #[allow(dead_code)]
     Resume,
     /// Kill the application whose card is selected beside the column.
     Close,
@@ -1055,7 +1057,6 @@ impl Guide {
         if self.has_media() {
             items.push(Item::Media);
         }
-        items.push(Item::Resume);
         if closable {
             items.push(Item::Close);
             items.push(Item::StartScreen);
@@ -1082,7 +1083,7 @@ impl Guide {
             // sitting on it.
             .filter(|item| self.is_enabled(*item))
             .and_then(row)
-            .or_else(|| row(Item::Resume))
+            .or_else(|| items.iter().position(|item| self.is_enabled(*item)))
             .unwrap_or(0)
     }
 
@@ -1429,6 +1430,7 @@ impl Guide {
     /// How far in the card at `row` is, on its own flight, 0 to 1.
     ///
     /// By the order of the wanted ones, which is the order callers count in.
+    #[cfg(test)]
     pub fn arrived(&self, row: usize) -> f32 {
         self.installs
             .get(row)
@@ -1767,7 +1769,7 @@ impl Guide {
     /// the same thing.
     pub fn open(&mut self) {
         self.mode = Some(Mode::Menu);
-        self.selected = Some(Item::Resume);
+        self.selected = None;
         self.selected_column = 0;
         self.pressed = None;
         self.pane = Some(Pane::Menu);
@@ -2036,7 +2038,6 @@ mod tests {
                 Item::Mixer,
                 Item::DoNotDisturb,
                 Item::Notifications,
-                Item::Resume,
                 Item::Power
             ]
         );
@@ -2088,17 +2089,15 @@ mod tests {
             );
         }
         assert_eq!(guide.label(Item::Installation, None), "Test Installer");
-        assert_eq!(guide.label(Item::Resume, None), Item::Resume.label(None));
         assert_eq!(
             guide.label(Item::Close, Some("Something")),
             Item::Close.label(Some("Something"))
         );
 
-        // The menu still opens on Resume, which is the one row that never
-        // does anything to anybody; the entry is one step up from the tiles.
+        // The menu opens on the first entry that can be chosen, which is the
+        // way back to the application.
         guide.open();
-        assert_eq!(guide.selected_item(WINDOW), Some(Item::Resume));
-        assert!(guide.select(Item::Installation, WINDOW));
+        assert_eq!(guide.selected_item(WINDOW), Some(Item::Installation));
         assert_eq!(guide.selected_item(WINDOW), Some(Item::Installation));
         assert!(guide.move_selection(1, WINDOW));
         assert_eq!(guide.selected_item(WINDOW), Some(Item::Mixer));
@@ -2111,7 +2110,7 @@ mod tests {
         assert_eq!(guide.label(Item::Installation, None), "Instalator testowy");
         guide.set_installation(None);
         assert!(!guide.items(WINDOW).contains(&Item::Installation));
-        assert_eq!(guide.selected_item(WINDOW), Some(Item::Resume));
+        assert_eq!(guide.selected_item(WINDOW), Some(Item::Mixer));
     }
 
     /// The column stands still whatever is selected, so an entry under the
@@ -2121,7 +2120,7 @@ mod tests {
     fn an_entry_can_be_pointed_at() {
         let mut guide = Guide::default();
         guide.open();
-        assert_eq!(guide.selected_item(WINDOW), Some(Item::Resume));
+        assert_eq!(guide.selected_item(WINDOW), Some(Item::Mixer));
 
         assert!(guide.select(Item::Close, WINDOW));
         assert_eq!(guide.selected_item(WINDOW), Some(Item::Close));
@@ -2143,7 +2142,7 @@ mod tests {
         assert!(guide.items(WINDOW).contains(&Item::Pointer));
 
         assert!(!guide.select(Item::Pointer, WINDOW));
-        assert_eq!(guide.selected_item(WINDOW), Some(Item::Resume));
+        assert_eq!(guide.selected_item(WINDOW), Some(Item::Mixer));
 
         // With an application in front it is a switch like any other.
         guide.set_pointer_target(true);
@@ -2166,7 +2165,7 @@ mod tests {
         assert!(!guide.select_window(2, 4), "already there");
         assert!(!guide.select_window(9, 4), "past the end of the deck");
 
-        assert!(guide.select(Item::Resume, WINDOW));
+        assert!(guide.select(Item::Close, WINDOW));
         assert_eq!(guide.pane(), Pane::Menu);
     }
 
@@ -2204,7 +2203,7 @@ mod tests {
         // Sitting on the power button when the application exits must not
         // index past the shorter column, nor land on something else.
         assert_eq!(guide.selected_item(START_CARD), Some(Item::Power));
-        assert_eq!(guide.selected_index(START_CARD), 4);
+        assert_eq!(guide.selected_index(START_CARD), 3);
 
         // And on round to the top of the column rather than stopping there,
         // which is the tile line: the mixer is on it and is always a stop.
@@ -2226,18 +2225,18 @@ mod tests {
 
         // Power survives the column halving; the row it sits on does not.
         assert_eq!(guide.selected_item(START_CARD), Some(Item::Power));
-        assert_eq!(guide.selected_index(WINDOW), 6);
-        assert_eq!(guide.selected_index(START_CARD), 4);
+        assert_eq!(guide.selected_index(WINDOW), 5);
+        assert_eq!(guide.selected_index(START_CARD), 3);
     }
 
     /// Losing the selected entry must not silently select a destructive one.
     #[test]
-    fn a_vanished_entry_falls_back_to_resume() {
+    fn a_vanished_entry_falls_back_to_the_first_enabled_entry() {
         let mut guide = Guide::default();
         guide.open();
         guide.move_selection(1, WINDOW);
         assert_eq!(guide.selected_item(WINDOW), Some(Item::Close));
-        assert_eq!(guide.selected_item(START_CARD), Some(Item::Resume));
+        assert_eq!(guide.selected_item(START_CARD), Some(Item::Mixer));
     }
 
     #[test]
@@ -2666,7 +2665,6 @@ mod tests {
                 Item::Notifications,
                 Item::Volume,
                 Item::Brightness,
-                Item::Resume,
                 Item::Close,
                 Item::StartScreen,
                 Item::Power
@@ -2682,7 +2680,6 @@ mod tests {
                 Item::Notifications,
                 Item::Volume,
                 Item::Brightness,
-                Item::Resume,
                 Item::Power
             ]
         );
@@ -2711,18 +2708,21 @@ mod tests {
         let mut guide = Guide::default();
         guide.set_bars(BOTH_BARS);
         guide.set_pointer_control(true);
-        // Tiles, bars | Resume, Close | Start screen
-        assert_eq!(separator_rows(&guide.items(WINDOW)), vec![6, 8]);
-        // The same, with the window's own two entries gone.
-        assert_eq!(separator_rows(&guide.items(START_CARD)), vec![6]);
+        // Tiles, bars | Close | Start screen
+        assert_eq!(separator_rows(&guide.items(WINDOW)), vec![6, 7]);
+        // With the window's own entries gone nothing is left to divide.
+        assert_eq!(separator_rows(&guide.items(START_CARD)), Vec::<usize>::new());
 
         // No rule between the tiles and the bars: they are the same band —
         // what the session sounds and looks and behaves like. With neither bar
         // the three panel tiles are that whole band on their own, and the rule
         // under them is the one that was there before the tiles were.
         let plain = Guide::default();
-        assert_eq!(separator_rows(&plain.items(WINDOW)), vec![3, 5]);
-        assert_eq!(separator_rows(&plain.items(START_CARD)), vec![3]);
+        assert_eq!(separator_rows(&plain.items(WINDOW)), vec![3, 4]);
+        assert_eq!(
+            separator_rows(&plain.items(START_CARD)),
+            Vec::<usize>::new()
+        );
     }
 
     /// A bar is slid rather than pressed, and the two are told apart by the
@@ -2732,7 +2732,7 @@ mod tests {
     fn every_entry_knows_which_kind_of_control_it_is() {
         assert_eq!(Item::Volume.bar(), Some(Bar::Volume));
         assert_eq!(Item::Brightness.bar(), Some(Bar::Brightness));
-        for button in [Item::Resume, Item::Close, Item::StartScreen, Item::Power] {
+        for button in [Item::Close, Item::StartScreen, Item::Power] {
             assert_eq!(button.bar(), None, "{button:?}");
             assert!(!button.is_tile(), "{button:?}");
             assert!(!button.label(Some("Celeste")).is_empty() || button == Item::Power);
@@ -2763,14 +2763,14 @@ mod tests {
         let items = guide.items(WINDOW);
         assert_eq!(
             lines(&items),
-            vec![(0, 4), (4, 1), (5, 1), (6, 1), (7, 1), (8, 1), (9, 1)]
+            vec![(0, 4), (4, 1), (5, 1), (6, 1), (7, 1), (8, 1)]
         );
 
         // A session with no stick pointer leaves three on the line rather than
         // breaking it up.
         guide.set_pointer_control(false);
         let items = guide.items(START_CARD);
-        assert_eq!(lines(&items), vec![(0, 3), (3, 1), (4, 1), (5, 1), (6, 1)]);
+        assert_eq!(lines(&items), vec![(0, 3), (3, 1), (4, 1), (5, 1)]);
     }
 
     /// Up and Down move by *line*, so the tile row is one stop rather than
@@ -2782,8 +2782,9 @@ mod tests {
         guide.set_pointer_control(true);
         guide.set_pointer_target(true);
         guide.open();
+        assert!(guide.select(Item::Close, WINDOW));
 
-        // Up from Resume: the bars, then the tile line — once, not twice, and
+        // Up from Close: the bars, then the tile line — once, not twice, and
         // landing on the one tile that can be reached rather than walking
         // through the pair.
         for expected in [Item::Brightness, Item::Volume, Item::Pointer, Item::Power] {
@@ -2806,8 +2807,10 @@ mod tests {
         let mut guide = Guide::default();
         guide.set_pointer_control(true);
         guide.open();
+        assert_eq!(guide.selected_item(WINDOW), Some(Item::Mixer));
+        assert!(guide.select(Item::Close, WINDOW));
 
-        // Up from Resume reaches the line, past the dead switch on its left.
+        // Up from Close reaches the line, past the dead switch on its left.
         assert!(guide.move_selection(-1, WINDOW));
         assert_eq!(guide.selected_item(WINDOW), Some(Item::Mixer));
 
@@ -2841,11 +2844,10 @@ mod tests {
         guide.set_pointer_control(true);
         guide.set_pointer_target(true);
         guide.open();
-        guide.move_selection(-1, WINDOW);
         assert_eq!(guide.selected_item(WINDOW), Some(Item::Pointer));
 
         guide.set_pointer_target(false);
-        assert_eq!(guide.selected_item(WINDOW), Some(Item::Resume));
+        assert_eq!(guide.selected_item(WINDOW), Some(Item::Mixer));
     }
 
     /// Right off the end of a line is not a wrap — it is how the caller knows
@@ -2858,7 +2860,6 @@ mod tests {
         guide.set_pointer_control(true);
         guide.set_pointer_target(true);
         guide.open();
-        guide.move_selection(-1, WINDOW);
         assert_eq!(guide.selected_item(WINDOW), Some(Item::Pointer));
 
         // With an application in front every tile can be reached, so the line
@@ -2886,7 +2887,7 @@ mod tests {
 
         // And a line with one entry on it never moves sideways at all.
         guide.move_selection(1, WINDOW);
-        assert_eq!(guide.selected_item(WINDOW), Some(Item::Resume));
+        assert_eq!(guide.selected_item(WINDOW), Some(Item::Close));
         assert!(!guide.can_move_in_line(1, WINDOW));
         assert!(!guide.can_move_in_line(-1, WINDOW));
     }
@@ -2917,7 +2918,6 @@ mod tests {
             Item::Notifications,
             Item::Volume,
             Item::Brightness,
-            Item::Resume,
             Item::Close,
             Item::StartScreen,
             Item::Power,
@@ -2941,7 +2941,7 @@ mod tests {
         assert!(progress < 0.2, "it starts at the beginning: {progress}");
         // One entry at a time: nothing else in the column is going down.
         assert_eq!(guide.press_progress(Item::Mixer), None);
-        assert_eq!(guide.press_progress(Item::Resume), None);
+        assert_eq!(guide.press_progress(Item::Close), None);
 
         // And reopening the menu does not replay one that was never seen.
         guide.open();
@@ -2950,15 +2950,16 @@ mod tests {
 
     /// The bars are near the top of the column, so opening the menu could
     /// easily land on one — and then A, the button that means "do the thing",
-    /// would mute the session instead of resuming.
+    /// would mute the session instead of doing nothing harmful.
     #[test]
-    fn opening_lands_on_resume_even_with_bars_above_it() {
+    fn opening_lands_on_the_first_entry_with_bars_below_it() {
         let mut guide = Guide::default();
         guide.set_bars(BOTH_BARS);
         guide.open();
-        assert_eq!(guide.selected_item(WINDOW), Some(Item::Resume));
+        assert_eq!(guide.selected_item(WINDOW), Some(Item::Mixer));
+        assert!(guide.select(Item::Close, WINDOW));
 
-        // Up from Resume reaches them, and the wrap still comes out at the
+        // Up from Close reaches them, and the wrap still comes out at the
         // right end of a column that is now several entries longer.
         assert!(guide.move_selection(-1, WINDOW));
         assert_eq!(guide.selected_item(WINDOW), Some(Item::Brightness));
@@ -2975,11 +2976,11 @@ mod tests {
     /// longer exists — the same reason the selection is held as an entry
     /// rather than as a row number.
     #[test]
-    fn losing_a_bar_underneath_the_highlight_falls_back_to_resume() {
+    fn losing_a_bar_underneath_the_highlight_falls_back_to_the_first_entry() {
         let mut guide = Guide::default();
         guide.set_bars(BOTH_BARS);
         guide.open();
-        guide.move_selection(-1, WINDOW);
+        guide.select(Item::Brightness, WINDOW);
         assert_eq!(guide.selected_item(WINDOW), Some(Item::Brightness));
 
         // Moving to a monitor nothing can dim.
@@ -2987,28 +2988,25 @@ mod tests {
             volume: true,
             brightness: false,
         });
-        assert_eq!(guide.selected_item(WINDOW), Some(Item::Resume));
-        assert_eq!(guide.selected_index(WINDOW), 4);
+        assert_eq!(guide.selected_item(WINDOW), Some(Item::Mixer));
+        assert_eq!(guide.selected_index(WINDOW), 0);
     }
 
     #[test]
-    fn opening_always_starts_on_resume() {
+    fn opening_always_starts_on_the_first_entry() {
         let mut guide = Guide::default();
         guide.open();
         guide.move_selection(1, WINDOW);
         guide.close();
 
         guide.open();
-        assert_eq!(guide.selected_item(WINDOW), Some(Item::Resume));
+        assert_eq!(guide.selected_item(WINDOW), Some(Item::Mixer));
     }
 
-    /// Resume never names the application: the card beside the column is
-    /// showing it. Close does, because it kills the card under the cursor
+    /// Close names the application, because it kills the card under the cursor
     /// rather than whatever happens to be in front.
     #[test]
     fn only_close_names_what_it_acts_on() {
-        assert_eq!(Item::Resume.label(Some("Celeste")), "Resume");
-        assert_eq!(Item::Resume.label(None), "Resume");
         assert_eq!(Item::Close.label(Some("Celeste")), "Close Celeste");
         assert_eq!(Item::Close.label(None), "Close");
         assert_eq!(Item::StartScreen.label(None), "Start screen");
@@ -3737,7 +3735,7 @@ mod tests {
         // after every bar there is.
         let at = |wanted: Item| items.iter().position(|item| *item == wanted);
         assert!(at(Item::MediaVolume) < at(Item::Media));
-        assert!(at(Item::Media) < at(Item::Resume));
+        assert!(at(Item::Media) < at(Item::Power));
     }
 
     /// And below the machine's own bars, not through the middle of them: a

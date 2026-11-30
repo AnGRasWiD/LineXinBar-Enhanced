@@ -2362,7 +2362,7 @@ pub fn selection_frame(at: [f32; 4], radius: f32, alpha: f32, height: f32) -> Qu
         w: at[2],
         h: at[3],
         slot: SOLID_SLOT,
-        color: theme.accent.a(alpha),
+        color: theme.text.a(alpha),
         radius,
         border: 6.0 * guide_scale(height),
         ..Quad::default()
@@ -13158,6 +13158,12 @@ fn guide_hints(pad: bool, options: bool, friends: bool, floating: Floating) -> V
         crate::i18n::text("shell-back"),
         icons::PAD_EAST,
         icons::KEY_ESCAPE,
+    ));
+    // The button that opened the menu closes it again.
+    hints.push(one(
+        crate::i18n::text("shell-guide"),
+        icons::PAD_GUIDE,
+        icons::KEY_SUPER,
     ));
     hints
 }
@@ -24845,23 +24851,26 @@ mod tests {
         }
     }
 
-    /// Options and Friends come and go; the way out never does.
+    /// Options and Friends come and go; the ways out never do.
     ///
     /// The start screen's own rule — a legend naming a button that does nothing
-    /// is worse than naming none — and the one thing said differently: the way
-    /// out of this screen is Back, because Guide is how the reader got here.
+    /// is worse than naming none. Back leaves the screen, and Guide, the button
+    /// that opened it, closes it again, so both end the row.
     #[test]
-    fn the_guides_legend_offers_the_way_out_of_it_and_never_the_way_in() {
+    fn the_guides_legend_offers_the_ways_out_of_it() {
         let words = |options, friends| {
             guide_hints(true, options, friends, Floating::None)
                 .into_iter()
                 .map(|hint| hint.label)
                 .collect::<Vec<_>>()
         };
-        assert_eq!(words(true, true), ["Select", "Options", "Friends", "Back"]);
-        assert_eq!(words(false, true), ["Select", "Friends", "Back"]);
-        assert_eq!(words(true, false), ["Select", "Options", "Back"]);
-        assert_eq!(words(false, false), ["Select", "Back"]);
+        assert_eq!(
+            words(true, true),
+            ["Select", "Options", "Friends", "Back", "Guide"]
+        );
+        assert_eq!(words(false, true), ["Select", "Friends", "Back", "Guide"]);
+        assert_eq!(words(true, false), ["Select", "Options", "Back", "Guide"]);
+        assert_eq!(words(false, false), ["Select", "Back", "Guide"]);
         for options in [true, false] {
             for friends in [true, false] {
                 let hints = guide_hints(true, options, friends, Floating::None);
@@ -24870,8 +24879,8 @@ mod tests {
                     "the way out is always offered"
                 );
                 assert!(
-                    !hints.iter().any(|hint| hint.label == "Guide"),
-                    "and never the way into the screen the reader is on"
+                    hints.last().is_some_and(|hint| hint.label == "Guide"),
+                    "and the button that opened it closes it, last"
                 );
             }
         }
@@ -24902,7 +24911,7 @@ mod tests {
         // Nothing floating, nothing said — the row the menu has always drawn.
         assert_eq!(
             words(Floating::None, true),
-            ["Select", "Options", "Friends", "Back"]
+            ["Select", "Options", "Friends", "Back", "Guide"]
         );
         // And with one there, one pair more, between what is done to the card
         // and the way out: it is somewhere else to stand rather than something
@@ -24910,7 +24919,14 @@ mod tests {
         // and for its reason.
         assert_eq!(
             words(Floating::Offered, true),
-            ["Select", "Options", "Picture-in-Picture", "Friends", "Back"]
+            [
+                "Select",
+                "Options",
+                "Picture-in-Picture",
+                "Friends",
+                "Back",
+                "Guide"
+            ]
         );
 
         // On the stick, because that is the press — and on the letter the key
@@ -24945,7 +24961,7 @@ mod tests {
         // naming a button that does nothing is worse than naming none.
         assert_eq!(
             words(Floating::Directions, true),
-            ["Options", "Friends", "Back"]
+            ["Options", "Friends", "Back", "Guide"]
         );
         // And the way back out is still Back, which is what the press does from
         // there — out of the video and into the menu behind it.
@@ -24954,7 +24970,7 @@ mod tests {
         assert!(!words(Floating::Directions, true).contains(&"Picture-in-Picture"));
         // Options comes and goes here on the menu's own rule, answered about
         // the window rather than about the card.
-        assert_eq!(words(Floating::Directions, false), ["Friends", "Back"]);
+        assert_eq!(words(Floating::Directions, false), ["Friends", "Back", "Guide"]);
     }
 
     /// A window following the thumb is a mode inside the mode, and its row is
@@ -24991,7 +25007,7 @@ mod tests {
     ///
     /// Unlike a panel's foot, the guide's row is not measured against anything
     /// before it is drawn — it is laid out from the display's own edge
-    /// leftwards and the screen has always been wider than it needs. Five pairs
+    /// leftwards and the screen has always been wider than it needs. Six pairs
     /// is one more than the row has ever carried and one of them is the longest
     /// word any legend in the shell says, so the room it has is worth asserting
     /// rather than assuming. See [`legend_that_fits`], which is the rule a
@@ -25011,7 +25027,7 @@ mod tests {
                 };
                 // The most the row can ever carry: everything offered at once.
                 let hints = guide_hints(true, true, true, Floating::Offered);
-                assert_eq!(hints.len(), 5, "the longest row is five pairs");
+                assert_eq!(hints.len(), 6, "the longest row is six pairs");
                 let left = width - CORNER_INSET * scale - legend_ink(&hints, &size);
                 let [panel_x, _, panel_w, _] = sidebar_panel_rect(width, height);
                 let column = panel_x + panel_w + GUIDE_MARGIN * scale;
@@ -25438,8 +25454,8 @@ mod tests {
     /// column in view, every word of it stands on the column's glass — and
     /// where the row is too long for the column's foot, what it gives up is
     /// not the way out. The row the user would have seen with a window's card
-    /// selected is Select, Options, Friends and Back, and it came out as the
-    /// first three.
+    /// selected is Select, Options, Friends, Back and Guide, and the pair
+    /// given up first is Back, the one before the last: Guide stays.
     #[test]
     fn on_a_narrow_display_the_legend_is_drawn_on_the_column() {
         let (width, height) = NARROW[0];
@@ -25455,7 +25471,7 @@ mod tests {
         };
         let scene = guide_scene_on(&guide, &[], Some(legend), width, height);
         let [panel_x, _, panel_w, _] = sidebar_panel_rect(width, height);
-        for word in ["Select", "Back"] {
+        for word in ["Select", "Guide"] {
             let text = scene
                 .texts
                 .iter()
@@ -25599,7 +25615,7 @@ mod tests {
             scene
                 .texts
                 .iter()
-                .find(|text| text.content == "Resume")
+                .find(|text| text.content == "Start screen")
                 .expect("the column")
                 .color[3]
         };
@@ -26106,7 +26122,7 @@ mod tests {
 
         let labels: Vec<&str> = scene.texts.iter().map(|t| t.content.as_str()).collect();
         assert!(
-            labels.contains(&"Resume") && labels.contains(&"Close Celeste"),
+            labels.contains(&"Start screen") && labels.contains(&"Close Celeste"),
             "{labels:?}"
         );
         for text in &scene.texts {
@@ -26130,7 +26146,7 @@ mod tests {
         guide.backdate_open(2.0);
         let scene = guide_scene(&guide, Some("Celeste"), None, &[], None);
 
-        let items = guide.items(false);
+        let items = guide.items(true);
         let power = items.len() - 1;
         let [px, py, pw, ph] = menu_item_rect(&items, power, 1920.0, 1080.0, 1.0);
         assert!((pw - ph).abs() < 1.0, "the power button should be square");
@@ -26151,8 +26167,8 @@ mod tests {
         // centred on the panel rather than started at the margin.
         let resume = items
             .iter()
-            .position(|item| *item == Item::Resume)
-            .expect("Resume is always present");
+            .position(|item| *item == Item::StartScreen)
+            .expect("Start screen is present");
         assert!((px - menu_item_rect(&items, resume, 1920.0, 1080.0, 1.0)[0]).abs() < 0.5);
 
         // The symbol comes out of the atlas now rather than being assembled
@@ -26423,7 +26439,6 @@ mod tests {
                 Item::Notifications,
                 Item::Volume,
                 Item::Brightness,
-                Item::Resume,
                 Item::Close,
                 Item::StartScreen,
                 Item::Power
@@ -26434,8 +26449,8 @@ mod tests {
         let rules = menu_separator_rects(&items, 1920.0, 1080.0, 1.0);
         assert_eq!(rules.len(), 2);
         let index_of = |wanted: Item| items.iter().position(|item| *item == wanted).unwrap();
-        let resume = menu_item_rect(&items, index_of(Item::Resume), 1920.0, 1080.0, 1.0);
-        assert!(rules[0][1] < resume[1], "the first rule is above Resume");
+        let close = menu_item_rect(&items, index_of(Item::Close), 1920.0, 1080.0, 1.0);
+        assert!(rules[0][1] < close[1], "the first rule is above Close");
         let brightness = menu_item_rect(&items, index_of(Item::Brightness), 1920.0, 1080.0, 1.0);
         assert!(
             rules[0][1] > brightness[1] + brightness[3],
@@ -26471,7 +26486,7 @@ mod tests {
         let power = menu_item_rect(&items, items.len() - 1, 1920.0, 1080.0, 1.0);
         assert_eq!(power, power_button_rect(1920.0, 1080.0));
 
-        // A machine with neither bar has neither row, and Resume is back
+        // A machine with neither bar has neither row, and Close is back
         // directly under the tile line.
         let plain = Guide::default();
         assert_eq!(
@@ -26480,7 +26495,6 @@ mod tests {
                 Item::Mixer,
                 Item::DoNotDisturb,
                 Item::Notifications,
-                Item::Resume,
                 Item::Close,
                 Item::StartScreen,
                 Item::Power
@@ -26492,12 +26506,12 @@ mod tests {
             menu_item_rect(&items, 0, 1920.0, 1080.0, 1.0),
             "the tile line heads the column whichever rows follow it"
         );
-        // Resume is a row lower there than the bar is here, by exactly the
+        // Close is a row lower there than the bar is here, by exactly the
         // rule that separates the quick settings from what the menu does —
         // with no bars, the tiles are that whole band on their own.
         let resume_row = plain_items
             .iter()
-            .position(|item| *item == Item::Resume)
+            .position(|item| *item == Item::Close)
             .unwrap();
         let button = menu_item_rect(&plain_items, resume_row, 1920.0, 1080.0, 1.0);
         let bar = menu_item_rect(&items, index_of(Item::Volume), 1920.0, 1080.0, 1.0);
@@ -26582,18 +26596,18 @@ mod tests {
         let mut guide = Guide::default();
         guide.open();
         guide.backdate_open(2.0);
-        let scene = guide_scene(&guide, Some("Celeste"), None, &[], None);
-        let items = guide.items(false);
+        let scene = guide_scene(&guide, Some("Celeste"), None, &[card("Celeste")], None);
+        let items = guide.items(true);
         let resume = items
             .iter()
-            .position(|item| *item == Item::Resume)
-            .expect("Resume is always present");
+            .position(|item| *item == Item::StartScreen)
+            .expect("Start screen is present");
         let [x, _, w, _] = menu_item_rect(&items, resume, 1920.0, 1080.0, 1.0);
         let label = scene
             .texts
             .iter()
-            .find(|text| text.content == "Resume")
-            .expect("Resume should label its button");
+            .find(|text| text.content == "Start screen")
+            .expect("Start screen should label its button");
         let [panel_x, _, _, _] = sidebar_panel_rect(1920.0, 1080.0);
         let outside = x - panel_x;
         let inside_left = label.x - x;
@@ -26726,6 +26740,8 @@ mod tests {
             guide.set_pointer_control(true);
             guide.set_pointer_target(target);
             guide.open();
+            // Off the pointer tile, so that the lit capsule is not on it.
+            guide.select(Item::Mixer, false);
             guide.backdate_open(2.0);
             build_guide(
                 GuideView {
@@ -26910,10 +26926,11 @@ mod tests {
             guide.open();
             guide.backdate_open(2.0);
             if on_the_bell {
-                // Up from Resume to the tile line, then along it to the bell.
-                guide.move_selection(-1, false);
-                while guide.selected_item(false) != Some(Item::Notifications) {
-                    assert!(guide.move_in_line(1, false), "the bell is on this line");
+                // From the foot of the column up to the tile line, then along it to the bell.
+                guide.select(Item::Close, true);
+                guide.move_selection(-1, true);
+                while guide.selected_item(true) != Some(Item::Notifications) {
+                    assert!(guide.move_in_line(1, true), "the bell is on this line");
                 }
             }
             build_guide(
@@ -27712,9 +27729,10 @@ mod tests {
     fn menu_entries_are_rounded_and_the_selection_rides_its_eased_chip() {
         let mut guide = Guide::default();
         guide.open();
+        guide.select(Item::Close, true);
         guide.backdate_open(2.0);
 
-        // A window beside the column, so that there are three full-width rows
+        // A window beside the column, so that there are two full-width rows
         // for the glide to run between: the tiles at the head of the column
         // are neither capsules nor the width this is measuring.
         let closable = true;
@@ -32754,20 +32772,20 @@ mod tests {
             }),
             stream: Some(1),
         }));
-        let items = guide.items(false);
+        let items = guide.items(true);
         let resume = items
             .iter()
-            .position(|item| *item == Item::Resume)
-            .expect("resume");
+            .position(|item| *item == Item::Close)
+            .expect("close");
         let top = |media: f32| menu_item_rect(&items, resume, 1920.0, 1080.0, media)[1];
 
-        // Shut, the rows take no room at all, so Resume sits exactly where it
+        // Shut, the rows take no room at all, so Close sits exactly where it
         // would with no card in the column.
         let without: Vec<Item> = items.iter().copied().filter(|i| !i.is_media()).collect();
         let plain = without
             .iter()
-            .position(|item| *item == Item::Resume)
-            .expect("resume");
+            .position(|item| *item == Item::Close)
+            .expect("close");
         assert!(
             (top(0.0) - menu_item_rect(&without, plain, 1920.0, 1080.0, 1.0)[1]).abs() < 0.5,
             "a shut card still took room in the column"

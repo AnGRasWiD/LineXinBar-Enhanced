@@ -7246,7 +7246,8 @@ impl Shell {
             // The main window grows back while the column is still leaving.
             let home_target = if menu_here && self.guide.is_menu() { 1.0 } else { 0.0 };
             panel.home_linear = approach(panel.home_linear, home_target, step);
-            panel.blur_linear = approach(panel.blur_linear, home_target, step);
+            // The wallpaper stays as it is in panel mode: no blur comes in.
+            panel.blur_linear = approach(panel.blur_linear, 0.0, step);
 
             // And the start screen's step back from whatever the shell has
             // raised over it, on the panels' own 200ms so that the screen goes
@@ -7309,7 +7310,7 @@ impl Shell {
             // screen: it changes behind a game as well, and a covered display
             // has nothing to show it on.
             let settling = panel.home_linear != home_target
-                || panel.blur_linear != home_target
+                || panel.blur_linear != 0.0
                 || panel.depth_linear != depth_target
                 || panel.arrival_linear < 1.0
                 || panel.from_black_linear > 0.0
