@@ -678,7 +678,7 @@ pub const GUIDE_SLIDE: f32 = 0.28;
 /// under the header is now the two quick-settings bars rather than the first
 /// button, and a bar reads as belonging to the header above it; left at the
 /// old distance it looked like a third list on its own.
-const GUIDE_ENTRIES_TOP: f32 = 56.0;
+const GUIDE_ENTRIES_TOP: f32 = 72.0;
 /// The space the rule between the application entries and the rest opens up.
 const GUIDE_SEPARATOR_GAP: f32 = 30.0;
 /// How far the column is inset from the sidebar's own edges. The power button
@@ -5226,7 +5226,7 @@ pub fn build_guide(view: GuideView, width: f32, height: f32) -> Scene {
         texts.push(Text {
             content: clock.date.to_string(),
             x: sidebar_x + panel_x + padding * 0.5,
-            y: 14.0 * scale,
+            y: 30.0 * scale,
             size: 18.0 * scale,
             color: theme.text_soft.a(0.85 * slide),
             bold: false,
@@ -5579,9 +5579,9 @@ pub fn build_guide(view: GuideView, width: f32, height: f32) -> Scene {
             w,
             h,
             slot: SOLID_SLOT,
-            color: theme.rim.a(0.16 * card_fade),
+            color: theme.accent.a(0.55 * card_fade),
             radius: CARD_RADIUS * scale,
-            border: 1.5 * scale,
+            border: 2.0 * scale,
             ..Quad::default()
         });
 
@@ -25589,7 +25589,7 @@ mod tests {
             .iter()
             .find(|text| text.content == "Tue 5 Aug")
             .expect("the date is drawn");
-        assert!((day.y - 14.0 * scale).abs() < 0.5);
+        assert!((day.y - 30.0 * scale).abs() < 0.5);
         assert!((day.size - 18.0 * scale).abs() < 0.01);
         assert!(scene.texts.iter().all(|text| text.content != "15:18"));
         assert!(scene.texts.iter().all(|text| !text.content.contains('%')));
@@ -25810,7 +25810,7 @@ mod tests {
             .find(|text| text.content == "Tue 5 Aug")
             .expect("the date is in the header");
         assert_eq!(date.align, TextAlign::Center);
-        assert!((date.y - 14.0 * scale).abs() < 0.5);
+        assert!((date.y - 30.0 * scale).abs() < 0.5);
         assert!((date.size - 18.0 * scale).abs() < 0.01);
         for gone in ["15:18", "Celeste", "LineXinBar"] {
             assert!(
