@@ -503,6 +503,7 @@ shell-nothing-has-been-said-yet-say-something = Пока ничего не ск�
 shell-write-a-message = Написать сообщение
 shell-options = Параметры
 shell-guide = Гид
+shell-return = Вернуться
 shell-skip = Пропустить
 shell-launching-steam = Запуск Steam
 shell-starting-the-game = Запуск игры

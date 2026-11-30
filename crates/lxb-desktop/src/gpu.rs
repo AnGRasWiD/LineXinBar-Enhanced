@@ -5582,7 +5582,8 @@ mod tests {
     /// became something its buttons could be pointed at — the longest word any
     /// legend here carries, and the word that ends a window's carry. See
     /// [`crate::ui::guide_hints`].
-    const LEGEND_WORDS: [&str; 11] = [
+    const LEGEND_WORDS: [&str; 12] = [
+        "shell-return",
         "shell-select",
         "shell-options",
         "shell-friends",

@@ -500,6 +500,7 @@ shell-nothing-has-been-said-yet-say-something = Ta rozmowa jest jeszcze pusta. N
 shell-write-a-message = Napisz wiadomość
 shell-options = Opcje
 shell-guide = Panel
+shell-return = Powrót
 shell-skip = Pomiń
 shell-launching-steam = Uruchamianie Steam
 shell-starting-the-game = Uruchamianie gry

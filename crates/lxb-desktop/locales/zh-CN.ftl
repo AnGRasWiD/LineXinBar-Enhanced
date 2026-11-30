@@ -503,6 +503,7 @@ shell-nothing-has-been-said-yet-say-something = 还没有任何消息。说点�
 shell-write-a-message = 写一条消息
 shell-options = 选项
 shell-guide = 指南
+shell-return = 返回主屏
 shell-skip = 跳过
 shell-launching-steam = 正在启动 Steam
 shell-starting-the-game = 正在启动游戏

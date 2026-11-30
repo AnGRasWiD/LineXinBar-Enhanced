@@ -7617,11 +7617,15 @@ impl Shell {
                         // The friends panel is a column down the right of this
                         // display, and both corners are underneath it. See
                         // [`ui::Corner::aside`].
-                        // The start screen's legend is gone within the first
-                        // quarter of the flight, before the miniature has
-                        // shrunk it, and the menu's own row fades in on its place.
+                        // The start screen's legend gives way to the menu's on the
+                        // same clock the menu's comes in on, so the two cross-fade.
                         aside: if focused {
-                            friends_open.max((panel.home_linear * 4.0).min(1.0))
+                            let crossing = if self.guide.is_showing() {
+                                (self.guide.age() / ui::GUIDE_SLIDE).clamp(0.0, 1.0)
+                            } else {
+                                0.0
+                            };
+                            friends_open.max(crossing)
                         } else {
                             0.0
                         },
@@ -35216,7 +35220,7 @@ impl Shell {
         // showing what. This is where that costs nothing: the row is about a
         // screen that is not up, and the questions below reach the deck and the
         // roster.
-        if !self.guide.is_menu() || !settings::button_hints() {
+        if !self.guide.is_showing() || !settings::button_hints() {
             return None;
         }
         if context_on_screen || dialog_on_screen {

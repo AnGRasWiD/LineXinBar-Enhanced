@@ -718,7 +718,7 @@ const GUIDE_BATTERY_GAP: f32 = 16.0;
 /// measured from its left edge.
 const GUIDE_CHARGE_BOX: f32 = 2.5;
 /// How long the sidebar takes to slide in, seconds.
-const GUIDE_SLIDE: f32 = 0.28;
+pub const GUIDE_SLIDE: f32 = 0.28;
 /// Where the entry column starts, below the header.
 ///
 /// Clearance for the tallest the header gets — the clock, the application, and
@@ -5889,7 +5889,7 @@ pub fn build_guide(view: GuideView, width: f32, height: f32) -> Scene {
         // start screen's does, so it takes over from it at full strength and
         // the two read as one row that never went away; where the column
         // carries it, it rides in with the column.
-        let legend_ink = slide;
+        let legend_ink = (age / GUIDE_SLIDE).clamp(0.0, 1.0);
         let hints = guide_hints(legend.pad, legend.options, legend.friends, legend.floating);
         let size = LegendSize {
             glyph: START_HINT_GLYPH * scale,
@@ -13161,7 +13161,7 @@ fn guide_hints(pad: bool, options: bool, friends: bool, floating: Floating) -> V
     ));
     // The button that opened the menu closes it again.
     hints.push(one(
-        crate::i18n::text("shell-guide"),
+        crate::i18n::text("shell-return"),
         icons::PAD_GUIDE,
         icons::KEY_SUPER,
     ));
@@ -24869,11 +24869,11 @@ mod tests {
         };
         assert_eq!(
             words(true, true),
-            ["Select", "Options", "Friends", "Back", "Guide"]
+            ["Select", "Options", "Friends", "Back", "Return"]
         );
-        assert_eq!(words(false, true), ["Select", "Friends", "Back", "Guide"]);
-        assert_eq!(words(true, false), ["Select", "Options", "Back", "Guide"]);
-        assert_eq!(words(false, false), ["Select", "Back", "Guide"]);
+        assert_eq!(words(false, true), ["Select", "Friends", "Back", "Return"]);
+        assert_eq!(words(true, false), ["Select", "Options", "Back", "Return"]);
+        assert_eq!(words(false, false), ["Select", "Back", "Return"]);
         for options in [true, false] {
             for friends in [true, false] {
                 let hints = guide_hints(true, options, friends, Floating::None);
@@ -24882,7 +24882,7 @@ mod tests {
                     "the way out is always offered"
                 );
                 assert!(
-                    hints.last().is_some_and(|hint| hint.label == "Guide"),
+                    hints.last().is_some_and(|hint| hint.label == "Return"),
                     "and the button that opened it closes it, last"
                 );
             }
@@ -24914,7 +24914,7 @@ mod tests {
         // Nothing floating, nothing said — the row the menu has always drawn.
         assert_eq!(
             words(Floating::None, true),
-            ["Select", "Options", "Friends", "Back", "Guide"]
+            ["Select", "Options", "Friends", "Back", "Return"]
         );
         // And with one there, one pair more, between what is done to the card
         // and the way out: it is somewhere else to stand rather than something
@@ -24928,7 +24928,7 @@ mod tests {
                 "Picture-in-Picture",
                 "Friends",
                 "Back",
-                "Guide"
+                "Return"
             ]
         );
 
@@ -24964,7 +24964,7 @@ mod tests {
         // naming a button that does nothing is worse than naming none.
         assert_eq!(
             words(Floating::Directions, true),
-            ["Options", "Friends", "Back", "Guide"]
+            ["Options", "Friends", "Back", "Return"]
         );
         // And the way back out is still Back, which is what the press does from
         // there — out of the video and into the menu behind it.
@@ -24973,7 +24973,7 @@ mod tests {
         assert!(!words(Floating::Directions, true).contains(&"Picture-in-Picture"));
         // Options comes and goes here on the menu's own rule, answered about
         // the window rather than about the card.
-        assert_eq!(words(Floating::Directions, false), ["Friends", "Back", "Guide"]);
+        assert_eq!(words(Floating::Directions, false), ["Friends", "Back", "Return"]);
     }
 
     /// A window following the thumb is a mode inside the mode, and its row is
@@ -25474,7 +25474,7 @@ mod tests {
         };
         let scene = guide_scene_on(&guide, &[], Some(legend), width, height);
         let [panel_x, _, panel_w, _] = sidebar_panel_rect(width, height);
-        for word in ["Select", "Guide"] {
+        for word in ["Select", "Return"] {
             let text = scene
                 .texts
                 .iter()

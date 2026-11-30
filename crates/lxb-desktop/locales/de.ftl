@@ -503,6 +503,7 @@ shell-nothing-has-been-said-yet-say-something = Noch wurde nichts gesagt. Sagen 
 shell-write-a-message = Nachricht schreiben
 shell-options = Optionen
 shell-guide = Guide
+shell-return = Zur Startseite
 shell-skip = Überspringen
 shell-launching-steam = Steam wird gestartet
 shell-starting-the-game = Das Spiel wird gestartet

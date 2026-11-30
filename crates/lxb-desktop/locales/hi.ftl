@@ -503,6 +503,7 @@ shell-nothing-has-been-said-yet-say-something = अभी तक कुछ न�
 shell-write-a-message = संदेश लिखें
 shell-options = विकल्प
 shell-guide = गाइड
+shell-return = वापसी
 shell-skip = छोड़ें
 shell-launching-steam = Steam शुरू हो रहा है
 shell-starting-the-game = गेम शुरू हो रहा है
