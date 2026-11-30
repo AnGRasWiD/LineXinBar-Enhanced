@@ -2351,22 +2351,32 @@ pub enum Typing<'a> {
     Name(&'a str),
 }
 
-/// The outline that marks what is chosen, on the sidebar or on a window card:
-/// one frame that glides between them. `at` is the rectangle it is drawn in.
-pub fn selection_frame(at: [f32; 4], height: f32) -> Quad {
+/// The outline that marks what is chosen, on the sidebar or on a window card.
+/// `at` is the rectangle it is drawn in and `radius` its corner, so it follows
+/// the shape of what it surrounds.
+pub fn selection_frame(at: [f32; 4], radius: f32, alpha: f32, height: f32) -> Quad {
     let theme = theme();
-    let scale = guide_scale(height);
     Quad {
         x: at[0],
         y: at[1],
         w: at[2],
         h: at[3],
         slot: SOLID_SLOT,
-        color: theme.accent.a(0.95),
-        radius: (at[2].min(at[3]) * 0.3).min(CARD_RADIUS * scale + 5.0 * scale),
-        border: 3.0 * scale,
+        color: theme.accent.a(alpha),
+        radius,
+        border: 4.5 * guide_scale(height),
         ..Quad::default()
     }
+}
+
+/// How far the column has come in, 0 to 1, for things that ride with it.
+pub fn guide_arrival(age: f32) -> f32 {
+    ease(age / GUIDE_SLIDE)
+}
+
+/// The corner radius of the outline round the sidebar entry `item`.
+pub fn frame_radius(item: Option<Item>, chip_height: f32, grow: f32) -> f32 {
+    chip_radius(item, chip_height) + grow
 }
 
 /// A rectangle grown by `by` on every side.

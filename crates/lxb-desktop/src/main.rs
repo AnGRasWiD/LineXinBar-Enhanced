@@ -7755,17 +7755,45 @@ impl Shell {
                 );
                 scene.quads.extend(guide.quads);
                 scene.texts.extend(guide.texts);
-                // One outline on whatever is chosen, gliding between the
-                // sidebar and the window cards.
-                let target = if self.guide.pane() == guide::Pane::Windows {
-                    guide_highlight.map(|card| ui::grown(card, 5.0, height as f32))
-                } else {
-                    guide_menu_highlight
-                        .map(|chip| ui::grown([chip[0] - self.guide.pan(), chip[1], chip[2], chip[3]], 3.0, height as f32))
-                };
-                if let Some(target) = target {
-                    let at = self.guide.animate_ball(target, dt);
-                    scene.quads.push(ui::selection_frame(at, height as f32));
+                // One outline on whatever is chosen. It is laid on rectangles
+                // that already glide on their own, so it moves exactly with
+                // them; it only has to travel itself when the choice crosses
+                // between the sidebar and the cards.
+                {
+                    let h = height as f32;
+                    let age = self.guide.age();
+                    let grow = 4.0;
+                    let items = self.guide.items(closable);
+                    let item = items.get(self.guide.selected_index(closable)).copied();
+                    let side_x = ui::sidebar_slide_x(age, width as f32, h) - self.guide.pan();
+                    let side = guide_menu_highlight.map(|chip| {
+                        (
+                            ui::grown([chip[0] + side_x, chip[1], chip[2], chip[3]], grow, h),
+                            ui::frame_radius(item, chip[3], grow * h / 1080.0),
+                        )
+                    });
+                    let card = guide_highlight.map(|card| {
+                        (
+                            ui::grown(card, grow + 2.0, h),
+                            ui::CARD_RADIUS * h / 1080.0 + (grow + 2.0) * h / 1080.0,
+                        )
+                    });
+                    let on_cards = self.guide.pane() == guide::Pane::Windows;
+                    let mix = self
+                        .guide
+                        .animate_ball([if on_cards { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0], dt)[0]
+                        .clamp(0.0, 1.0);
+                    let blend = |a: f32, b: f32| a + (b - a) * mix;
+                    let shown = match (side, card) {
+                        (Some((s, sr)), Some((c, cr))) => Some((
+                            [blend(s[0], c[0]), blend(s[1], c[1]), blend(s[2], c[2]), blend(s[3], c[3])],
+                            blend(sr, cr),
+                        )),
+                        (one, other) => one.or(other),
+                    };
+                    if let Some((at, radius)) = shown {
+                        scene.quads.push(ui::selection_frame(at, radius, ui::guide_arrival(age), h));
+                    }
                 }
             }
 
