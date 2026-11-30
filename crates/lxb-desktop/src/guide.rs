@@ -582,6 +582,8 @@ pub struct Guide {
     /// The small ball that marks the chosen window card and glides to the next
     /// one when the choice moves, as the chip does down the column.
     ball: crate::menu::Glide,
+    /// The entry the menu was last left on, which it opens on next time.
+    remembered: Option<Item>,
     /// How far the whole menu has slid to the left to bring the cards into
     /// view, in logical pixels, where it is heading, and how fast it is going.
     ///
@@ -1769,7 +1771,8 @@ impl Guide {
     /// the same thing.
     pub fn open(&mut self) {
         self.mode = Some(Mode::Menu);
-        self.selected = None;
+        // Where it was left last time, and the power button the first time.
+        self.selected = Some(self.remembered.unwrap_or(Item::Power));
         self.selected_column = 0;
         self.pressed = None;
         self.pane = Some(Pane::Menu);
@@ -1795,6 +1798,7 @@ impl Guide {
         // going rather than gone. Only when it was up: closing a menu that is
         // not open has nothing to play.
         if self.mode == Some(Mode::Menu) {
+            self.remembered = self.selected.or(self.remembered);
             self.closed_at = Some(Instant::now());
         }
         self.mode = Some(Mode::Bar);
@@ -2094,10 +2098,8 @@ mod tests {
             Item::Close.label(Some("Something"))
         );
 
-        // The menu opens on the first entry that can be chosen, which is the
-        // way back to the application.
         guide.open();
-        assert_eq!(guide.selected_item(WINDOW), Some(Item::Installation));
+        assert!(guide.select(Item::Installation, WINDOW));
         assert_eq!(guide.selected_item(WINDOW), Some(Item::Installation));
         assert!(guide.move_selection(1, WINDOW));
         assert_eq!(guide.selected_item(WINDOW), Some(Item::Mixer));
@@ -2120,7 +2122,7 @@ mod tests {
     fn an_entry_can_be_pointed_at() {
         let mut guide = Guide::default();
         guide.open();
-        assert_eq!(guide.selected_item(WINDOW), Some(Item::Mixer));
+        assert!(guide.select(Item::Mixer, WINDOW));
 
         assert!(guide.select(Item::Close, WINDOW));
         assert_eq!(guide.selected_item(WINDOW), Some(Item::Close));
@@ -2139,6 +2141,7 @@ mod tests {
         let mut guide = Guide::default();
         guide.set_pointer_control(true);
         guide.open();
+        guide.select(Item::Mixer, WINDOW);
         assert!(guide.items(WINDOW).contains(&Item::Pointer));
 
         assert!(!guide.select(Item::Pointer, WINDOW));
@@ -2193,6 +2196,7 @@ mod tests {
     fn selection_wraps_and_survives_the_application_exiting() {
         let mut guide = Guide::default();
         guide.open();
+        guide.select(Item::Mixer, WINDOW);
 
         // Down the column to its foot.
         for expected in [Item::Close, Item::StartScreen, Item::Power] {
@@ -2218,9 +2222,7 @@ mod tests {
     fn the_highlight_stays_on_its_entry_when_the_column_shortens() {
         let mut guide = Guide::default();
         guide.open();
-        for _ in 0..3 {
-            guide.move_selection(1, WINDOW);
-        }
+        guide.select(Item::Power, WINDOW);
         assert_eq!(guide.selected_item(WINDOW), Some(Item::Power));
 
         // Power survives the column halving; the row it sits on does not.
@@ -2234,7 +2236,7 @@ mod tests {
     fn a_vanished_entry_falls_back_to_the_first_enabled_entry() {
         let mut guide = Guide::default();
         guide.open();
-        guide.move_selection(1, WINDOW);
+        guide.select(Item::Close, WINDOW);
         assert_eq!(guide.selected_item(WINDOW), Some(Item::Close));
         assert_eq!(guide.selected_item(START_CARD), Some(Item::Mixer));
     }
@@ -2807,7 +2809,7 @@ mod tests {
         let mut guide = Guide::default();
         guide.set_pointer_control(true);
         guide.open();
-        assert_eq!(guide.selected_item(WINDOW), Some(Item::Mixer));
+        assert!(guide.select(Item::Mixer, WINDOW));
         assert!(guide.select(Item::Close, WINDOW));
 
         // Up from Close reaches the line, past the dead switch on its left.
@@ -2844,7 +2846,7 @@ mod tests {
         guide.set_pointer_control(true);
         guide.set_pointer_target(true);
         guide.open();
-        assert_eq!(guide.selected_item(WINDOW), Some(Item::Pointer));
+        assert!(guide.select(Item::Pointer, WINDOW));
 
         guide.set_pointer_target(false);
         assert_eq!(guide.selected_item(WINDOW), Some(Item::Mixer));
@@ -2860,7 +2862,7 @@ mod tests {
         guide.set_pointer_control(true);
         guide.set_pointer_target(true);
         guide.open();
-        assert_eq!(guide.selected_item(WINDOW), Some(Item::Pointer));
+        assert!(guide.select(Item::Pointer, WINDOW));
 
         // With an application in front every tile can be reached, so the line
         // is four stops and Right walks them.
@@ -2952,11 +2954,11 @@ mod tests {
     /// easily land on one — and then A, the button that means "do the thing",
     /// would mute the session instead of doing nothing harmful.
     #[test]
-    fn opening_lands_on_the_first_entry_with_bars_below_it() {
+    fn opening_lands_on_the_power_button() {
         let mut guide = Guide::default();
         guide.set_bars(BOTH_BARS);
         guide.open();
-        assert_eq!(guide.selected_item(WINDOW), Some(Item::Mixer));
+        assert_eq!(guide.selected_item(WINDOW), Some(Item::Power));
         assert!(guide.select(Item::Close, WINDOW));
 
         // Up from Close reaches them, and the wrap still comes out at the
@@ -2993,14 +2995,19 @@ mod tests {
     }
 
     #[test]
-    fn opening_always_starts_on_the_first_entry() {
+    fn opening_returns_to_the_entry_the_menu_was_left_on() {
         let mut guide = Guide::default();
         guide.open();
-        guide.move_selection(1, WINDOW);
+        assert_eq!(guide.selected_item(WINDOW), Some(Item::Power));
+        guide.select(Item::Mixer, WINDOW);
         guide.close();
 
         guide.open();
         assert_eq!(guide.selected_item(WINDOW), Some(Item::Mixer));
+
+        let mut fresh = Guide::default();
+        fresh.open();
+        assert_eq!(fresh.selected_item(WINDOW), Some(Item::Power));
     }
 
     /// Close names the application, because it kills the card under the cursor

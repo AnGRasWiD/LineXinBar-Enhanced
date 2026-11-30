@@ -7617,7 +7617,13 @@ impl Shell {
                         // The friends panel is a column down the right of this
                         // display, and both corners are underneath it. See
                         // [`ui::Corner::aside`].
-                        aside: if focused { friends_open } else { 0.0 },
+                        // The start screen's legend fades out as the menu's
+                        // fades in, and back again on the way out.
+                        aside: if focused {
+                            friends_open.max(smoothstep(panel.home_linear))
+                        } else {
+                            0.0
+                        },
                         // From the first frame of the flight to the last, the
                         // start screen is on its way to being a miniature in a
                         // frame, and its clock would be a second, tiny one
@@ -7649,9 +7655,7 @@ impl Shell {
                     // user's hands, and those act on the display holding
                     // control. A second screen showing its own bar is not the
                     // one they would move.
-                    // Handed over to the menu's own row for the whole of the
-                    // flight: the miniature's would be a second, tiny one.
-                    if focused && panel.home_linear <= 0.0 { legend } else { None },
+                    if focused { legend } else { None },
                 )
             };
             // Before anything else is done to it: the arrival is where the
@@ -35140,8 +35144,7 @@ impl Shell {
         if !settings::button_hints() {
             return None;
         }
-        if self.guide.is_menu()
-            || context_on_screen
+        if context_on_screen
             || dialog_on_screen
             || transfer_on_screen
             || picker_on_screen
