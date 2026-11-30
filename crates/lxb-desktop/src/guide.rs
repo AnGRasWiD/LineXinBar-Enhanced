@@ -718,6 +718,12 @@ impl Guide {
         if let Some(gone) = self.leaving() {
             return GUIDE_CLOSE * (1.0 - gone);
         }
+        // Put away and finished leaving: nothing of the column is left, and it
+        // must not come back for the one frame between "still showing" and
+        // "gone", when the clock has moved on between the two questions.
+        if self.closed_at.is_some() {
+            return 0.0;
+        }
         self.opened_at
             .map(|at| at.elapsed().as_secs_f32())
             .unwrap_or(f32::MAX)
@@ -1805,7 +1811,16 @@ impl Guide {
         // not open has nothing to play.
         if self.mode == Some(Mode::Menu) {
             self.remembered = self.selected.or(self.remembered);
-            self.closed_at = Some(Instant::now());
+            let now = Instant::now();
+            // With the outline already resting on a window card there is
+            // nothing for it to travel to, so the wait for it is skipped.
+            let resting = self.pane() == Pane::Windows && !self.ball.is_moving();
+            self.closed_at = Some(if resting {
+                now.checked_sub(std::time::Duration::from_secs_f32(GUIDE_AIM))
+                    .unwrap_or(now)
+            } else {
+                now
+            });
         }
         self.mode = Some(Mode::Bar);
         self.power = None;
