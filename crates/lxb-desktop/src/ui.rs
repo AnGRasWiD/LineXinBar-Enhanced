@@ -5889,7 +5889,7 @@ pub fn build_guide(view: GuideView, width: f32, height: f32) -> Scene {
         // start screen's does, so it takes over from it at full strength and
         // the two read as one row that never went away; where the column
         // carries it, it rides in with the column.
-        let legend_ink = slide;
+        let legend_ink = 1.0;
         let hints = guide_hints(legend.pad, legend.options, legend.friends, legend.floating);
         let size = LegendSize {
             glyph: START_HINT_GLYPH * scale,
