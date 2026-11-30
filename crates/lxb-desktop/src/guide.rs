@@ -513,6 +513,25 @@ const TRANSPORT_FLIGHT: f32 = 0.12;
 /// screen, which reads as a fault rather than as two answers.
 const ARRIVING_FLIGHT: f32 = MEDIA_FLIGHT;
 
+/// One card of the install queue: what it says, and where it is in its own
+/// coming and going.
+///
+/// A card has its own flight in and out and its own place in the column, and
+/// none of the three is the queue's — which is what lets one arrive, or leave,
+/// without the others being told anything but where to stand.
+#[derive(Debug, Clone)]
+struct Slot {
+    key: String,
+    coming: crate::steam::Coming,
+    /// 0 off the right edge, 1 in place. Rises while the card is wanted and
+    /// falls once it is not.
+    flight: f32,
+    /// The row it stands on, a number rather than an index because it moves:
+    /// it settles into a row that has come free, and is seen to.
+    row: f32,
+    wanted: bool,
+}
+
 #[derive(Debug, Default)]
 pub struct Guide {
     mode: Option<Mode>,
@@ -581,20 +600,23 @@ pub struct Guide {
     /// Whether the shell still wants the card, as against whether it is still
     /// on screen. The target the openness below is easing towards.
     media_wanted: bool,
-    /// The installs in the corner of the menu: the games coming down and the
-    /// launchers being set up, in the order they are drawn — the one a person
-    /// is most likely watching first.
+    /// The cards of the queue in the corner, in the order they are drawn: the
+    /// games coming down and the launchers being set up, and the ones that are
+    /// on their way out, each still on screen until it has gone.
     ///
-    /// Kept for the whole of the cards' life *including* their way out, exactly
-    /// as [`Guide::showing`] is: a card slides off over a third of a second and
-    /// has to go on saying what it said until it has gone. Emptied in
-    /// [`Guide::animate_download`], which is the only place that may.
+    /// Each carries its own flight and its own place in the column, so a card
+    /// that is asked for flies in from the right alone, one that is finished
+    /// flies out to the right alone, and the ones under it settle into the room
+    /// either leaves or takes — nothing in the queue moves because something
+    /// else did except to make room. Kept through the way out for the reason
+    /// [`Guide::showing`] is: a card goes on saying what it said until it has
+    /// gone. Dropped in [`Guide::animate_download`], which is the only place
+    /// that may.
+    cards: Vec<Slot>,
+    /// What the callers were last told: the cards that are wanted, in order.
+    /// Rebuilt from `cards` whenever it changes, so a caller reading it never
+    /// sees one that is only leaving.
     installs: Vec<crate::steam::Coming>,
-    /// How far in each of those cards is, by what it is about: 0 where it has
-    /// only just been asked for and 1 settled. A card of its own flight and not
-    /// the queue's, so a new one flies in from the right while the ones already
-    /// standing stay where they are. Pruned with the cards.
-    arrived: std::collections::BTreeMap<String, f32>,
     /// Whether the shell still wants that card. The target below eases to it.
     download_wanted: bool,
     /// How far the download card is in: 0 gone, 1 fully arrived. A position and
@@ -1290,99 +1312,148 @@ impl Guide {
         self.media_linear
     }
 
-    /// How far the download card has arrived, 0 to 1.
+    /// How far the queue as a whole is in the corner, 0 to 1: the greatest any
+    /// of its cards has come, so it is up as long as one card is and gone only
+    /// when the last has left. For what has to know whether the corner is in
+    /// use — the legend climbing over it — rather than where any card is.
     pub fn download(&self) -> f32 {
-        self.download_linear
+        self.cards
+            .iter()
+            .map(|slot| slot.flight)
+            .fold(0.0, f32::max)
     }
 
-    /// What those cards are about, for as long as they are on screen: the games
-    /// coming down and the launchers being set up, in the order they are drawn.
+    /// What those cards are about, for the ones that are wanted, in the order
+    /// they are drawn.
     ///
-    /// Still answering through the whole of the way out, which is what lets a
-    /// card keep its name and its bar while it slides off — see
-    /// [[motion-and-animation-rules]]: nothing here vanishes before its
-    /// transition has ended.
+    /// The ones on their way out are not here — they are the guide's to finish
+    /// drawing, through [`Guide::cards`] — so a caller asking "what is being
+    /// installed" gets what is, and not what has just stopped.
     pub fn installs(&self) -> &[crate::steam::Coming] {
         &self.installs
+    }
+
+    /// Every card on screen, in the order they stand, wanted or leaving: what it
+    /// says, how far in it is (0 off the right edge, 1 in place) and which row
+    /// it stands on.
+    pub fn cards(&self) -> impl Iterator<Item = (&crate::steam::Coming, f32, f32)> {
+        self.cards
+            .iter()
+            .map(|slot| (&slot.coming, slot.flight, slot.row))
     }
 
     /// Put the installs in the corner, take them away, or bring what is written
     /// on them up to date.
     ///
-    /// Replacing what is on a card that is already up must not restart its way
-    /// in: a percentage arrives every couple of seconds while something is
-    /// downloading, and a card that flew in again at each of them would be a
-    /// card nobody could read.
-    ///
-    /// **Taking every install away does not take their words away.** An empty
-    /// list stops wanting the cards, but the ones on screen are kept — name,
-    /// mark and bar — for the whole of their way out, and dropped by
-    /// [`Guide::animate_download`] only when the flight is over. A card that
-    /// lost its words a third of a second before it left would be an empty
-    /// panel sliding off.
+    /// A card that was already there takes the new words and keeps its place and
+    /// its flight, so a percentage arriving every couple of seconds does not
+    /// fly it in again. One that is new starts off the right edge, at the foot
+    /// of the stack. One that has gone from the list is not removed: it is told
+    /// it is no longer wanted and flies out to the right on its own, saying what
+    /// it said, and the ones under it settle into its place as it goes.
     pub fn set_installs(&mut self, installs: Vec<crate::steam::Coming>) {
-        if installs.is_empty() {
-            self.download_wanted = false;
-            return;
-        }
-        if self.installs != installs {
-            // A card seen for the first time starts out of sight, off the right
-            // edge, and the ones already here are left as they are.
-            for coming in &installs {
-                self.arrived.entry(coming.key()).or_insert(0.0);
+        let mut seen = std::collections::BTreeSet::new();
+        for coming in &installs {
+            let key = coming.key();
+            seen.insert(key.clone());
+            match self.cards.iter_mut().find(|slot| slot.key == key) {
+                Some(slot) => {
+                    slot.coming = coming.clone();
+                    slot.wanted = true;
+                }
+                None => {
+                    // Below every card already in the corner, because it is the
+                    // newest: it comes in at the end of the stack and the rest
+                    // stand where they are.
+                    let row = self.cards.len() as f32;
+                    self.cards.push(Slot {
+                        key,
+                        coming: coming.clone(),
+                        flight: 0.0,
+                        row,
+                        wanted: true,
+                    });
+                }
             }
-            self.installs = installs;
         }
-        self.download_wanted = true;
+        for slot in &mut self.cards {
+            if !seen.contains(&slot.key) {
+                slot.wanted = false;
+            }
+        }
+        self.installs = installs;
+        self.download_wanted = self.cards.iter().any(|slot| slot.wanted);
     }
 
     /// How far in the card at `row` is, on its own flight, 0 to 1.
     ///
-    /// Not [`Guide::download`], which is the whole queue's — the cards arrive
-    /// one at a time, each as it is asked for.
+    /// By the order of the wanted ones, which is the order callers count in.
     pub fn arrived(&self, row: usize) -> f32 {
         self.installs
             .get(row)
-            .map_or(0.0, |coming| self.arrived.get(&coming.key()).copied().unwrap_or(1.0))
+            .and_then(|coming| {
+                let key = coming.key();
+                self.cards.iter().find(|slot| slot.key == key)
+            })
+            .map_or(0.0, |slot| slot.flight)
     }
 
-    /// Advance the download card by `dt` and say how far in it is.
+    /// Advance every card by `dt`: the ones that are wanted fly in, the ones
+    /// that are not fly out to the right, and each settles onto the row it
+    /// should stand on now that the ones above or below it have come or gone.
     ///
-    /// One number in both directions, like the media card's, so a download that
-    /// finishes while its card is still arriving leaves from where it is rather
-    /// than snapping open first. And what it is about is only forgotten at the
-    /// very end of the way out, which is what keeps the name and the bar on the
-    /// card for the whole of the fade.
+    /// Each on a flight of its own, so a card that finishes leaves while the
+    /// others stay, and the ones that were behind it close up over the room it
+    /// gives back rather than jumping into it. Returns how far the queue as a
+    /// whole is in, as [`Guide::download`] says it.
     pub fn animate_download(&mut self, dt: f32) -> f32 {
-        let target = if self.download_wanted { 1.0 } else { 0.0 };
         let step = dt / ARRIVING_FLIGHT;
-        self.download_linear = if self.download_linear < target {
-            (self.download_linear + step).min(target)
-        } else {
-            (self.download_linear - step).max(target)
-        };
-        // Each card on its own flight, so a new one comes in from the right
-        // while the others stand. They go the way they came with the queue.
-        let each = dt / ARRIVING_FLIGHT;
-        for share in self.arrived.values_mut() {
-            *share = (*share + each).min(1.0);
+        for slot in &mut self.cards {
+            slot.flight = match slot.wanted {
+                true => (slot.flight + step).min(1.0),
+                false => (slot.flight - step).max(0.0),
+            };
         }
-        if !self.download_wanted && self.download_linear <= 0.0 {
-            self.installs.clear();
-            self.arrived.clear();
+        // The rows each card should stand on: wanted ones first, in order, and
+        // the ones leaving keep the row they had, so a card flying out does not
+        // slide while it goes. The ones that stay settle into the room.
+        let mut next = 0.0_f32;
+        for slot in &mut self.cards {
+            if slot.wanted {
+                let target = next;
+                slot.row = match slot.row < target {
+                    true => (slot.row + step).min(target),
+                    false => (slot.row - step).max(target),
+                };
+                next += 1.0;
+            }
         }
+        // Gone for good only once it has left: and then the ones that were
+        // below it are already standing where they should.
+        self.cards.retain(|slot| slot.wanted || slot.flight > 0.0);
+        self.download_wanted = self.cards.iter().any(|slot| slot.wanted);
+        self.download_linear = self.download();
         self.download_linear
     }
 
-    /// Whether the download card is still moving.
+    /// Whether any card is still moving: in, out, or settling onto its row.
     ///
     /// In the shell's `pressing` beside [`Guide::media_is_moving`] and for the
-    /// same reason: the card arrives because a download started, not because
+    /// same reason: a card arrives because a download started, not because
     /// anything was pressed, so nothing else in the session is asking for the
     /// frames it needs to arrive in.
     pub fn download_is_moving(&self) -> bool {
-        self.download_linear != if self.download_wanted { 1.0 } else { 0.0 }
-            || self.arrived.values().any(|share| *share < 1.0)
+        let mut next = 0.0_f32;
+        self.cards.iter().any(|slot| {
+            let target = if slot.wanted {
+                let at = next;
+                next += 1.0;
+                at
+            } else {
+                slot.row
+            };
+            slot.flight != if slot.wanted { 1.0 } else { 0.0 } || slot.row != target
+        })
     }
 
     /// How far the card about the machine's own work has arrived, 0 to 1.
@@ -1448,7 +1519,7 @@ impl Guide {
         // download under it stands on top. Asked of the card rather than of
         // the download's position, because a download leaving is still
         // standing in the corner for the whole of its way out.
-        let row = self.installs.len() as f32;
+        let row = self.cards.len() as f32;
         self.working_row = if self.working_linear <= 0.0 {
             // Nothing is on screen to be seen moving, so the next arrival
             // starts where it belongs rather than sliding in from the row the
@@ -1469,7 +1540,7 @@ impl Guide {
     pub fn working_is_moving(&self) -> bool {
         self.working_linear != if self.working_wanted { 1.0 } else { 0.0 }
             || (self.working_linear > 0.0
-                && self.working_row != self.installs.len() as f32)
+                && self.working_row != self.cards.len() as f32)
     }
 
     /// Whether the media rows are still moving.
@@ -3851,14 +3922,21 @@ mod tests {
         );
 
         guide.set_installs(Vec::new());
+        assert!(
+            guide.installs().is_empty(),
+            "nothing is being installed any more, whatever is still leaving"
+        );
         while guide.download() > 0.0 {
-            assert!(
-                !guide.installs().is_empty(),
+            // Still drawn, and still saying what it said, until it has gone.
+            let (coming, _, _) = guide.cards().next().expect("the card is still leaving");
+            assert_eq!(
+                coming.said(),
+                "Downloading Among Us",
                 "the card must keep its name for the whole of the way out"
             );
             guide.animate_download(0.05);
         }
-        assert!(guide.installs().is_empty());
+        assert_eq!(guide.cards().count(), 0);
         assert!(!guide.download_is_moving());
     }
 
@@ -3894,6 +3972,43 @@ mod tests {
             coming(504230, "Celeste", Some(0.1)),
         ]);
         assert_eq!(guide.arrived(1), 1.0, "a percentage does not fly it in again");
+    }
+
+    /// A card that is finished flies out to the right on its own, still saying
+    /// what it said, and the ones that were under it settle into its place
+    /// instead of jumping into it.
+    #[test]
+    fn a_finished_card_flies_out_alone_and_the_ones_below_close_up() {
+        let mut guide = Guide::default();
+        guide.set_installs(vec![
+            coming(1, "First", Some(0.1)),
+            coming(2, "Second", Some(0.2)),
+            coming(3, "Third", Some(0.3)),
+        ]);
+        while guide.download_is_moving() {
+            guide.animate_download(0.05);
+        }
+        let rows = |guide: &Guide| guide.cards().map(|(_, _, row)| row).collect::<Vec<_>>();
+        assert_eq!(rows(&guide), vec![0.0, 1.0, 2.0]);
+
+        // The first one finishes.
+        guide.set_installs(vec![coming(2, "Second", Some(0.2)), coming(3, "Third", Some(0.3))]);
+        assert_eq!(guide.cards().count(), 3, "it is still there, leaving");
+        guide.animate_download(ARRIVING_FLIGHT * 0.5);
+        let (leaving, flight, _) = guide.cards().next().expect("the first is still drawn");
+        assert_eq!(leaving.said(), "Downloading First", "still saying what it said");
+        assert!(flight > 0.0 && flight < 1.0, "on its way out to the right: {flight}");
+        let mid = rows(&guide);
+        assert!(
+            mid[1] > 0.0 && mid[1] < 1.0 && mid[2] > 1.0 && mid[2] < 2.0,
+            "the others are closing up, not jumping: {mid:?}"
+        );
+
+        while guide.download_is_moving() {
+            guide.animate_download(0.05);
+        }
+        assert_eq!(guide.cards().count(), 2, "it is gone once it has left");
+        assert_eq!(rows(&guide), vec![0.0, 1.0], "and the others stand where they should");
     }
 
     /// A percentage arriving does not restart the way in.
@@ -3961,7 +4076,7 @@ mod tests {
         // The download finishing brings it back down — and not before the card
         // under it has finished leaving, or it would come down onto one.
         guide.set_installs(Vec::new());
-        while !guide.installs().is_empty() {
+        while guide.cards().count() > 0 {
             assert_eq!(guide.working_row(), 1.0, "not while there is one under it");
             frame(&mut guide, 0.05);
         }

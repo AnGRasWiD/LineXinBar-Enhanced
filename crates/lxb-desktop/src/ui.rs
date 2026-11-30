@@ -15127,20 +15127,41 @@ pub fn corner_card_rects(
     home: f32,
 ) -> Vec<[f32; 4]> {
     let mut rects = Vec::new();
-    let open = guide.download().clamp(0.0, 1.0);
-    let count = guide.installs().len();
-    if open > 0.0 {
-        for row in 0..count {
-            let kept = 1.0 - queue_gone(row, count, home);
-            let own = guide.arrived(row);
-            rects.push(guide_card_rect_at(width, height, open.min(own) * kept, row as f32, foot).0);
+    let count = guide.cards().count();
+    for (index, (_, flight, row)) in guide.cards().enumerate() {
+        if index >= MAX_QUEUE_CARDS {
+            break;
         }
-        if count > 1 {
-            let rose = queue_badge_rose(home);
-            let mut badge = queue_count_rect(width, height, open, foot);
-            badge[1] += (height - badge[1]) * (1.0 - rose);
-            rects.push(badge);
-        }
+        let kept = 1.0 - queue_gone(index, count, home);
+        rects.push(
+            guide_card_rect_at(
+                width,
+                height,
+                flight * kept,
+                row.min(MAX_QUEUE_CARDS as f32),
+                foot,
+            )
+            .0,
+        );
+    }
+    // The menu's badge, once it has begun to come in: before that it is out of
+    // sight below the display and takes nothing away.
+    if count > 1 && queue_badge_rose(home) > 0.0 {
+        let rose = queue_badge_rose(home);
+        let mut badge = queue_count_rect(width, height, guide.download(), foot);
+        badge[1] += (height - badge[1]) * (1.0 - rose);
+        rects.push(badge);
+    }
+    // And the one over the stack, which says how many never fitted.
+    if count > MAX_QUEUE_CARDS && ease(home.clamp(0.0, 1.0)) < 1.0 {
+        let side = TOAST_HEIGHT * guide_scale(height) * 0.5;
+        let top = guide_card_rect_at(width, height, 1.0, MAX_QUEUE_CARDS as f32 - 1.0, foot).0;
+        rects.push([
+            width - ARRIVING_INSET * guide_scale(height) - side,
+            top[1] - TOAST_GAP * guide_scale(height) - side,
+            side,
+            side,
+        ]);
     }
     let working = guide.working_at().clamp(0.0, 1.0);
     if working > 0.0 && guide.working().is_some() {
@@ -15183,31 +15204,29 @@ fn push_download_card(
     home: f32,
     scale: f32,
 ) {
-    let open = guide.download().clamp(0.0, 1.0);
-    let installs = guide.installs();
-    if open <= 0.0 || installs.is_empty() {
+    let count = guide.cards().count();
+    if count == 0 {
         return;
     }
-    // Every install gets its own card, stacked up from the corner on the
-    // bubbles' own gap: a launcher being set up and two games coming down are
-    // three things happening, and one card would be silent about two of them.
+    // Every card stands on its own flight and its own row, so one that is asked
+    // for flies in from the right alone, one that is finished flies out to the
+    // right alone, and the ones under it settle into the room either leaves.
     let phase = 0.5 + 0.5 * (time * std::f32::consts::TAU / PULSE_PERIOD).sin();
-    for (row, coming) in installs.iter().enumerate() {
+    for (index, (coming, flight, row)) in guide.cards().enumerate() {
         // In the menu only the card at the foot stays, and the rest leave off
         // the right edge — on the same flight the screens make, so they are
         // seen going rather than gone. How far each has gone is `gone`.
-        let gone = queue_gone(row, guide.installs().len(), home);
-        // And in from the right on a flight of its own, so a card asked for now
-        // arrives alone and the ones already standing do not move.
-        let own = guide.arrived(row);
+        let gone = queue_gone(index, count, home);
         let (rect, alpha) = guide_card_rect_at(
             width,
             height,
-            open.min(own) * (1.0 - gone),
-            row as f32,
+            flight * (1.0 - gone),
+            row.min(MAX_QUEUE_CARDS as f32),
             foot,
         );
-        if alpha <= 0.0 {
+        // Past the last of the places the stack has, a card is not drawn: the
+        // badge says it is there. See [`MAX_QUEUE_CARDS`].
+        if alpha <= 0.0 || index >= MAX_QUEUE_CARDS {
             continue;
         }
         let (picture, glyph) = match &coming.whose {
@@ -15267,6 +15286,7 @@ pub fn push_corner_cards(
     push_download_card(scene, guide, slots, behind, time, width, height, foot, home, scale);
     push_working_card(scene, guide, slots, behind, time, width, height, foot, home, scale);
     push_queue_count(scene, guide, behind, width, height, foot, home, slots, scale);
+    push_queue_overflow(scene, guide, behind, width, height, foot, home, slots, scale);
 }
 
 /// Where the small badge that counts the rest of the queue stands: to the left
@@ -15289,6 +15309,83 @@ fn queue_count_rect(width: f32, height: f32, open: f32, foot: f32) -> [f32; 4] {
     ]
 }
 
+/// The square above the stack that counts the cards past the last place it has
+/// — [`MAX_QUEUE_CARDS`] — on the start screen, where the whole of the queue
+/// stands. It is the badge of the overflow and not of the menu's: that one says
+/// how many have left the stack in the menu, this one says how many never fit.
+///
+/// It stands over the top card of the stack, at its left, and flies in from the
+/// right when the first card past the limit is asked for and out again when the
+/// last has been let in or has gone, on the flight the cards fly on and saying
+/// the number it had while it goes.
+fn push_queue_overflow(
+    scene: &mut Scene,
+    guide: &Guide,
+    behind: f32,
+    width: f32,
+    height: f32,
+    foot: f32,
+    home: f32,
+    slots: &dyn SlotLookup,
+    scale: f32,
+) {
+    let count = guide.cards().count();
+    let past = count.saturating_sub(MAX_QUEUE_CARDS);
+    // Not in the menu, where the other badge counts what has left the stack.
+    let shown = 1.0 - ease(home.clamp(0.0, 1.0));
+    if past == 0 || shown <= 0.0 {
+        return;
+    }
+    let theme = theme();
+    let side = TOAST_HEIGHT * scale * 0.5;
+    let inset = ARRIVING_INSET * scale;
+    // Above the top card standing, and flush with its right edge.
+    let top = guide_card_rect_at(width, height, 1.0, MAX_QUEUE_CARDS as f32 - 1.0, foot).0;
+    let travel = side + inset * 2.0;
+    let arrived = guide
+        .cards()
+        .nth(MAX_QUEUE_CARDS)
+        .map_or(0.0, |(_, flight, _)| flight);
+    let (offset, alpha, _) = toast_flight(crate::notify::Stage::In, arrived * shown, travel);
+    if alpha <= 0.0 {
+        return;
+    }
+    let rect = [
+        width - inset - side + offset,
+        top[1] - TOAST_GAP * scale - side,
+        side,
+        side,
+    ];
+    scene.hide_text_behind(rect);
+    scene.quads.extend(sidebar_surface(rect, scale, behind, alpha));
+    let mark = rect[3] * 0.30;
+    scene.quads.push(icon_quad(
+        slots.glyph(icons::ADD),
+        Some(icons::ADD),
+        rect[0] + (rect[2] - mark) * 0.5,
+        rect[1] + rect[3] * 0.20,
+        mark,
+        alpha,
+        theme.glass_raised.a(0.5 * alpha),
+    ));
+    let size = 28.0 * scale;
+    scene.texts.push(Text {
+        content: past.to_string(),
+        x: rect[0],
+        y: rect[1] + rect[3] * 0.64 - size * 0.5,
+        size,
+        color: theme.text.a(0.97 * alpha),
+        bold: true,
+        max_width: rect[2],
+        align: TextAlign::Center,
+        clip: None,
+        halo: TOAST_HALO * alpha,
+        lines: 1,
+        cut: Cut::Tail,
+        mono: false,
+    });
+}
+
 /// The badge itself: a plus and how many more are in the queue, on the same
 /// glass as the cards, once the menu is up and the others have left.
 ///
@@ -15308,7 +15405,7 @@ fn push_queue_count(
     scale: f32,
 ) {
     let open = guide.download().clamp(0.0, 1.0);
-    let count = guide.installs().len();
+    let count = guide.cards().count();
     let hidden = count.saturating_sub(1);
     if open <= 0.0 || hidden == 0 {
         return;
@@ -15359,6 +15456,12 @@ fn push_queue_count(
         mono: false,
     });
 }
+
+/// How many cards the queue shows at once. More than that are in the queue and
+/// are counted, by the square beside the foot card, and are not drawn: the
+/// corner is not a list, and a sixth card would be the shell competing with
+/// the legend and the game for the display.
+pub const MAX_QUEUE_CARDS: usize = 5;
 
 /// How far a card of the queue has left the screen, 0 where it stands and 1
 /// where it is gone, for a menu `home` of the way open.
@@ -33772,6 +33875,60 @@ mod tests {
         assert_eq!(queue_gone(1, 2, 0.0), 0.0);
         assert!(queue_gone(1, 2, 0.5) > 0.0 && queue_gone(1, 2, 0.5) < 1.0);
         assert_eq!(queue_gone(1, 2, 1.0), 1.0);
+    }
+
+    /// At most five cards stand on the start screen, and the ones past them are
+    /// counted by a square over the stack instead of drawn.
+    #[test]
+    fn five_cards_stand_and_the_rest_are_counted() {
+        let (width, height) = (1920.0, 1080.0);
+        let mut guide = Guide::default();
+        guide.set_installs(
+            (1..=8u32)
+                .map(|id| crate::steam::Coming {
+                    whose: crate::steam::Whose::Steam(id),
+                    name: format!("Game {id}"),
+                    verb: "Downloading",
+                    share: Some(0.5),
+                    stuck: false,
+                    a_download: true,
+                })
+                .collect(),
+        );
+        while guide.download_is_moving() {
+            guide.animate_download(0.05);
+        }
+        let foot = card_foot(width, height, 0.0);
+        let mut scene = Scene::default();
+        push_corner_cards(
+            &mut scene,
+            &guide,
+            &GamePictures {
+                icon: Some(71),
+                cover: None,
+            },
+            0.0,
+            0.0,
+            width,
+            height,
+            foot,
+            0.0,
+        );
+        let titles = scene
+            .texts
+            .iter()
+            .filter(|text| text.content.starts_with("Downloading Game"))
+            .count();
+        assert_eq!(titles, MAX_QUEUE_CARDS, "five cards are drawn, not eight");
+        assert!(
+            scene.texts.iter().any(|text| text.content == "3"),
+            "and a square says that three more are in the queue"
+        );
+        assert_eq!(
+            corner_card_rects(&guide, width, height, foot, 0.0).len(),
+            MAX_QUEUE_CARDS + 1,
+            "and the words under the five and the square are taken away"
+        );
     }
 
     /// The badge that counts the rest of the queue is carried in by the menu's
