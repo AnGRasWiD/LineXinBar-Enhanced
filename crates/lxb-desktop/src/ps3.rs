@@ -785,7 +785,19 @@ impl Working {
 
     /// What is happening, as the panel says it.
     pub fn sentence(&self) -> String {
-        let key = match self.stage {
+        let said = self.doing();
+        match self.progress {
+            Some(done) if !matches!(self.stage, Stage::Done | Stage::Failed) => {
+                format!("{said} · {}%", (done * 100.0).round() as u32)
+            }
+            _ => said.to_string(),
+        }
+    }
+
+    /// What is happening, without how far — the words of [`Self::sentence`],
+    /// for the corner's card, which draws the number on its own bar.
+    pub fn doing(&self) -> &'static str {
+        crate::i18n::text(match self.stage {
             Stage::Remote => "shell-getting-ready",
             Stage::Installing => "launcher-downloading-and-installing",
             Stage::Downloading => "ps3-getting-the-system-software",
@@ -793,14 +805,7 @@ impl Working {
             Stage::Unpacking | Stage::Adding => "ps3-installing-the-game",
             Stage::Done => "ps3-ready",
             Stage::Failed => "ps3-not-done",
-        };
-        let said = crate::i18n::text(key);
-        match self.progress {
-            Some(done) if !matches!(self.stage, Stage::Done | Stage::Failed) => {
-                format!("{said} · {}%", (done * 100.0).round() as u32)
-            }
-            _ => said.to_string(),
-        }
+        })
     }
 }
 

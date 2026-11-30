@@ -1014,14 +1014,17 @@ impl Coming {
     }
 
     /// What the card's one line says.
+    ///
+    /// A verb in front of a name — "Downloading Among Us" — for a game. A
+    /// launcher's card carries no verb: what it says is the very sentence its
+    /// row says while it is being set up, whole, in `name`, so the two cannot
+    /// say different things about one install.
     pub fn said(&self) -> String {
         let verb = crate::i18n::builtin(self.verb);
-        // A card whose whole line is the verb — a launcher stage that already
-        // names itself, like Steam's "Unpacking Steam" — carries no name of its
-        // own, and a name that is not there is not a word to put after it.
-        match self.name.is_empty() {
-            true => verb.to_string(),
-            false => format!("{verb} {}", self.name),
+        match (self.verb.is_empty(), self.name.is_empty()) {
+            (true, _) => self.name.clone(),
+            (false, true) => verb.to_string(),
+            (false, false) => format!("{verb} {}", self.name),
         }
     }
 }

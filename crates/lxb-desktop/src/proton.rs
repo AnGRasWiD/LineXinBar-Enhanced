@@ -3077,10 +3077,7 @@ impl Proton {
             return Some(crate::i18n::text("windows-looking").to_string());
         };
         if let Some(doing) = &inner.doing {
-            let note = crate::i18n::text(match doing.stage {
-                Stage::Checking | Stage::Settling => "windows-settling",
-                _ => "windows-getting-ready",
-            });
+            let note = self.doing_note().unwrap_or_default();
             return Some(match doing.progress {
                 Some(done) => format!("{note} · {}%", setup_percent(done)),
                 None => note.to_string(),
@@ -3105,6 +3102,17 @@ impl Proton {
     /// The bar under that row, while something is coming down.
     pub fn arriving(&self) -> Option<f32> {
         self.inner.as_ref()?.doing.as_ref()?.progress
+    }
+
+    /// What the setup is doing, without how far — the words of [`Self::note`]
+    /// while something is coming down, for the corner's card, which draws the
+    /// number on its own bar. `None` when nothing is.
+    pub fn doing_note(&self) -> Option<&'static str> {
+        let doing = self.inner.as_ref()?.doing.as_ref()?;
+        Some(crate::i18n::text(match doing.stage {
+            Stage::Checking | Stage::Settling => "windows-settling",
+            _ => "windows-getting-ready",
+        }))
     }
 
     /// The Windows Apps column: the two rows that put a program into a

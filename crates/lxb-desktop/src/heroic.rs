@@ -3439,16 +3439,23 @@ pub fn game_failed_sentence(reason: Reason) -> Option<String> {
 
 /// What an install is doing, in a sentence.
 pub fn installing_sentence(installing: &Installing) -> String {
-    let doing = match installing.stage {
-        Stage::Installing => crate::i18n::text("launcher-downloading-and-installing"),
-        Stage::Proton => crate::i18n::text("epic-downloading-proton"),
-        _ => crate::i18n::text("epic-getting-ready"),
-    };
+    let doing = installing_doing(installing);
     match installing.progress {
         Some(done) if installing.stage != Stage::Done => {
             format!("{doing} — {}%", (done * 100.0).round() as u32)
         }
         _ => doing.to_string(),
+    }
+}
+
+/// What the setup is doing, without how far: the part of
+/// [`installing_sentence`] that is words. The corner's card says this and draws
+/// the number on its own bar, so the two never say the percentage twice.
+pub fn installing_doing(installing: &Installing) -> &'static str {
+    match installing.stage {
+        Stage::Installing => crate::i18n::text("launcher-downloading-and-installing"),
+        Stage::Proton => crate::i18n::text("epic-downloading-proton"),
+        _ => crate::i18n::text("epic-getting-ready"),
     }
 }
 

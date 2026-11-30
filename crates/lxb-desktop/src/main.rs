@@ -40205,60 +40205,54 @@ impl Shell {
     /// who pressed it is somewhere else.
     fn launcher_installs(&self) -> Vec<steam::Coming> {
         let mut installs = Vec::new();
-        let mut card =
-            |mark: &'static str, name: String, verb: &'static str, share: Option<f32>| {
-                installs.push(steam::Coming {
-                    whose: steam::Whose::Launcher { mark },
-                    name,
-                    verb,
-                    share,
-                    stuck: false,
-                    a_download: false,
-                });
-            };
-        // Steam installing itself: the card wears the stage the row does, and
-        // that stage already names Steam — see
+        // The card says what the launcher's own row says about it, word for
+        // word, and nothing is added in front: a row that read "Unpacking
+        // Steam" over a card that read "Installing Steam" was two accounts of
+        // one install. The number is left off the sentence, because the card
+        // draws it on its bar and says it once.
+        let mut card = |mark: &'static str, said: String, share: Option<f32>| {
+            installs.push(steam::Coming {
+                whose: steam::Whose::Launcher { mark },
+                name: said,
+                verb: "",
+                share,
+                stuck: false,
+                a_download: false,
+            });
+        };
+        // Steam installing itself — the stage the row names, and which of the
+        // two packages a first start fetches it is on. See
         // [`steam::Steam::setup_card_verb`].
-        if let Some(verb) = self.steam.setup_card_verb() {
+        if let Some(said) = self.steam.setup_card_verb() {
             card(
                 crate::icons::STEAM,
-                String::new(),
-                verb,
+                crate::i18n::builtin(said).to_string(),
                 self.steam.setup_progress().map(|share| f32::from(share) / 100.0),
             );
         }
         if let Some(installing) = self.heroic.installing() {
             card(
                 crate::heroic::mark(),
-                crate::heroic::TITLE.to_string(),
-                "Installing",
+                heroic::installing_doing(installing).to_string(),
                 installing.progress,
             );
         }
         if let Some(installing) = self.retroarch.installing() {
             card(
                 crate::retroarch::mark(),
-                "RetroArch".to_string(),
-                "Installing",
+                installing.note.clone(),
                 installing.progress,
             );
         }
-        // The PlayStation 3's helper names its own stages, and two of them are
-        // the two the card knows: fetching the system software, and putting it
-        // on. Setting the launcher up and adding a game to it are the same work
-        // over different things.
-        let ps3_verb = |stage: ps3::Stage| match stage {
-            ps3::Stage::Downloading => "Downloading",
-            _ => "Installing",
-        };
         if let Some(working) = self.ps3.setting_up() {
             card(
                 crate::ps3::mark(),
-                crate::ps3::TITLE.to_string(),
-                ps3_verb(working.stage),
+                working.doing().to_string(),
                 working.progress,
             );
         }
+        // A game being added to the PlayStation 3 is named, because it is the
+        // game the row's own line is about and not the launcher.
         if let Some((path, working)) = self.ps3.adding() {
             let name = self
                 .ps3_title_at(path)
@@ -40269,21 +40263,16 @@ impl Shell {
                 .unwrap_or_else(|| crate::ps3::TITLE.to_string());
             card(
                 crate::ps3::mark(),
-                name,
-                ps3_verb(working.stage),
+                format!("{name} — {}", working.doing()),
                 working.progress,
             );
         }
-        // And Windows Apps, whose setup the helper reports the same way its
-        // panel does: the progress it is fetching with, or nothing at all for
-        // the stages that have no number.
+        // And Windows Apps, with the words its own row has while it is being
+        // set up.
         if matches!(self.proton.press(), crate::proton::Press::Working) {
-            card(
-                crate::proton::mark(),
-                crate::proton::TITLE.to_string(),
-                "Installing",
-                self.proton.arriving(),
-            );
+            if let Some(said) = self.proton.doing_note() {
+                card(crate::proton::mark(), said.to_string(), self.proton.arriving());
+            }
         }
         installs
     }
