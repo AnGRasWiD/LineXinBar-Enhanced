@@ -7630,16 +7630,6 @@ impl Shell {
                     // control. A second screen showing its own bar is not the
                     // one they would move.
                     if focused { legend } else { None },
-                    // The installs coming down, in this screen's own corner —
-                    // but only while the guide is not over it, because the
-                    // guide draws the same cards on top of this screen and a
-                    // second copy would be two of everything.
-                    if focused && !menu_here {
-                        Some(&self.guide)
-                    } else {
-                        None
-                    },
-                    backdrop_blur,
                 )
             };
             // Before anything else is done to it: the arrival is where the
@@ -7700,15 +7690,6 @@ impl Shell {
                         power_open,
                     );
                 }
-                // The corner's cards are in the same position: their glass is
-                // a quad in the guide's scene and the start card's labels are
-                // text in this one, so they would print straight through it.
-                ui::hide_text_under_guide_cards(
-                    &mut scene,
-                    &self.guide,
-                    width as f32,
-                    height as f32,
-                );
                 let guide = ui::build_guide(
                     ui::GuideView {
                         guide: &self.guide,
@@ -7751,6 +7732,39 @@ impl Shell {
                 );
                 scene.quads.extend(guide.quads);
                 scene.texts.extend(guide.texts);
+            }
+
+            // What is being installed, in the corner — drawn once, over the
+            // start screen and over the guide alike, so that opening the menu
+            // does not swap one copy of the cards for another. The line they
+            // stand on is carried from the start screen's to the guide's by the
+            // same flight the two screens make, so the cards move with them
+            // rather than jumping when the menu is pressed. See
+            // [`ui::card_foot`].
+            if focused {
+                let behind = backdrop_blur;
+                let cards_at = ui::card_foot(width as f32, height as f32, panel.home_linear);
+                let mut cards = ui::Scene::default();
+                ui::push_corner_cards(
+                    &mut cards,
+                    &self.guide,
+                    &Slots {
+                        gpu,
+                        art,
+                        avatars,
+                        drained,
+                    },
+                    behind,
+                    time,
+                    width as f32,
+                    height as f32,
+                    cards_at,
+                );
+                for rect in ui::corner_card_rects(&self.guide, width as f32, height as f32, cards_at) {
+                    scene.hide_text_behind(rect);
+                }
+                scene.quads.extend(cards.quads);
+                scene.texts.extend(cards.texts);
             }
 
             // The friends list, over whatever raised it — the start screen, or

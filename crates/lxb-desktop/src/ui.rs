@@ -2378,14 +2378,6 @@ pub fn build(
     typing: Typing<'_>,
     marks: Option<&crate::marks::Marks>,
     legend: Option<Legend>,
-    // The installs coming down and the machine's own work, for the corner of
-    // this screen — `None` while the guide is over it, because the guide draws
-    // the same cards itself and this screen is a miniature of itself behind
-    // it. See [`push_corner_cards`].
-    queue: Option<&Guide>,
-    // How softly the wallpaper behind the cards is drawn — the same number the
-    // guide is given, so a card looks the same on either screen.
-    queue_behind: f32,
 ) -> Scene {
     let mut quads = Vec::new();
     let mut texts = Vec::new();
@@ -3789,25 +3781,7 @@ pub fn build(
         }
     }
 
-    let mut scene = Scene { quads, texts };
-    // What is being installed, in the corner this screen keeps for it: the same
-    // cards the guide draws while it is over this screen, so a download is
-    // watched from the start screen as well as from the menu. Drawn last, over
-    // the rows and the legend, and it takes the words under it away as the
-    // guide's copies do.
-    if let Some(guide) = queue {
-        push_corner_cards(
-            &mut scene,
-            guide,
-            slots,
-            queue_behind,
-            time,
-            width,
-            height,
-            bar_card_foot(height),
-        );
-    }
-    scene
+    Scene { quads, texts }
 }
 
 /// How far apart one column of a path stands from the next, on a display this
@@ -5859,20 +5833,9 @@ pub fn build_guide(view: GuideView, width: f32, height: f32) -> Scene {
     }
 
     let mut scene = Scene { quads, texts };
-    // What is coming down, in the far corner from the column, and what the
-    // machine is doing to itself on top of it. After the cards, because they
-    // are drawn over one; before the power dialog, because that is drawn over
-    // everything.
-    push_corner_cards(
-        &mut scene,
-        view.guide,
-        view.slots,
-        view.behind,
-        view.time,
-        width,
-        height,
-        corner_foot(width, height),
-    );
+    // The corner's cards are not drawn here: they stand over the start screen
+    // as well as over this one, and are drawn once, on top of both, by the
+    // caller — see [`push_corner_cards`].
     // Drawn on the eased position, not on whether it is open: a dismissed
     // dialog still has to fall back into the button it came out of.
     if view.power > 0.0 {
@@ -14864,6 +14827,7 @@ pub fn toast_height(lines: u8) -> f32 {
 /// — see [`crate::guide::Guide::working_row`]. The stack grows upwards from
 /// the corner on the bubbles' own gap, because two pieces of the same
 /// furniture in one corner may not be spaced two different ways.
+#[cfg(test)]
 pub fn guide_card_rect(width: f32, height: f32, open: f32, row: f32) -> ([f32; 4], f32) {
     guide_card_rect_at(width, height, open, row, corner_foot(width, height))
 }
@@ -14930,6 +14894,33 @@ fn bar_card_foot(height: f32) -> f32 {
     let scale = guide_scale(height);
     let legend_top = height - corner_line(scale) - START_HINT_GLYPH * scale * 0.5;
     legend_top - GUIDE_MARGIN * scale
+}
+
+/// The line the cards stand on while the menu is opening or closing: the
+/// start screen's line and the guide's own, and a blend of the two between.
+///
+/// `home` is how far the start screen has gone over to the guide, linearly — 0
+/// with the start screen to itself, 1 with the guide up. The blend is a
+/// quadratic ease in and out, so the cards ride with the two screens instead of
+/// standing on one line and jumping to the other on the frame the menu is
+/// pressed: slow at both ends, fastest in the middle, and meeting each line
+/// with no speed at all.
+pub fn card_foot(width: f32, height: f32, home: f32) -> f32 {
+    lerp(
+        bar_card_foot(height),
+        corner_foot(width, height),
+        quadratic_ease(home),
+    )
+}
+
+/// Ease in and out on two parabolas: `2t²` up to the middle and its mirror from
+/// there. Continuous, and with no slope at either end.
+fn quadratic_ease(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    match t < 0.5 {
+        true => 2.0 * t * t,
+        false => 1.0 - 2.0 * (1.0 - t) * (1.0 - t),
+    }
 }
 
 /// How much of the corner the cards have taken, against 1080p, and how far in
@@ -15021,22 +15012,22 @@ fn guide_legend_line(guide: &Guide, width: f32, height: f32) -> LegendLine {
     }
 }
 
-/// Take away the words the corner's cards are standing on — both of them.
-///
-/// Called on every scene drawn before them — the guide's own, and the bar the
-/// start-screen card is a miniature of, whose labels are assembled separately
-/// and would otherwise print straight through the glass. The same arrangement
-/// [`recede_behind_power_dialog`] is in, and for the same reason: a scene is
-/// all of its quads and then all of its text.
-pub fn hide_text_under_guide_cards(scene: &mut Scene, guide: &Guide, width: f32, height: f32) {
-    for (open, row) in [
-        (guide.download(), 0.0),
-        (guide.working_at(), guide.working_row()),
-    ] {
-        if open > 0.0 {
-            scene.hide_text_behind(guide_card_rect(width, height, open, row).0);
+/// The rectangles the corner's cards are standing on, for whatever has to take
+/// the words under them away — the start screen's, which assembles its labels
+/// apart from the glass and would otherwise print them straight through it.
+pub fn corner_card_rects(guide: &Guide, width: f32, height: f32, foot: f32) -> Vec<[f32; 4]> {
+    let mut rects = Vec::new();
+    let open = guide.download().clamp(0.0, 1.0);
+    if open > 0.0 {
+        for row in 0..guide.installs().len() {
+            rects.push(guide_card_rect_at(width, height, open, row as f32, foot).0);
         }
     }
+    let working = guide.working_at().clamp(0.0, 1.0);
+    if working > 0.0 && guide.working().is_some() {
+        rects.push(guide_card_rect_at(width, height, working, guide.working_row(), foot).0);
+    }
+    rects
 }
 
 /// The cards in the corner of the open menu that say what is being installed.
@@ -16887,30 +16878,6 @@ mod tests {
     use crate::menu::Title;
     use crate::model::Action;
     use std::path::{Path, PathBuf};
-
-    /// The start screen as these tests draw it.
-    ///
-    /// None of them is about the corner cards, so they are asked for with none:
-    /// no installs and no bent wallpaper behind them. See [`super::build`],
-    /// whose two last arguments this fills in.
-    fn build(
-        lattice: &Lattice,
-        cursor: &Cursor,
-        width: f32,
-        height: f32,
-        focused: bool,
-        corner: Corner<'_>,
-        time: f32,
-        slots: &impl SlotLookup,
-        typing: Typing<'_>,
-        marks: Option<&crate::marks::Marks>,
-        legend: Option<Legend>,
-    ) -> Scene {
-        super::build(
-            lattice, cursor, width, height, focused, corner, time, slots, typing, marks, legend,
-            None, 0.0,
-        )
-    }
 
     /// A key that is holding the board down says so wherever the cursor is.
     ///
@@ -24246,7 +24213,7 @@ mod tests {
                 muted: false,
             })
         };
-        build_guide(
+        let mut scene = build_guide(
             GuideView {
                 guide,
                 clock: Some(Clock {
@@ -24278,7 +24245,25 @@ mod tests {
             },
             width,
             height,
-        )
+        );
+        // The corner's cards are drawn by the shell over this scene and over
+        // the start screen alike, not by the guide — so a test about them asks
+        // for them the way the shell does, with the guide fully up and the
+        // cards on the guide's own line.
+        let mut cards = Scene::default();
+        push_corner_cards(
+            &mut cards,
+            guide,
+            slots,
+            0.0,
+            0.0,
+            width,
+            height,
+            card_foot(width, height, 1.0),
+        );
+        scene.quads.extend(cards.quads);
+        scene.texts.extend(cards.texts);
+        scene
     }
 
     /// The menu says what its buttons do, in the corner the start screen says
@@ -33330,50 +33315,76 @@ mod tests {
     /// through its glass. See `Scene::hide_text_behind`.
     #[test]
     fn the_download_card_cuts_the_words_it_stands_on() {
-        let ([x, y, w, _], _) = guide_card_rect(1920.0, 1080.0, 1.0, 0.0);
-        let mut scene = Scene::default();
-        scene.texts.push(Text {
-            content: "a window's title".to_string(),
-            x: x + w * 0.25,
-            y: y + 10.0,
-            size: 18.0,
-            color: [1.0, 1.0, 1.0, 1.0],
-            bold: false,
-            max_width: w * 0.5,
-            align: TextAlign::Left,
-            clip: None,
-            halo: 0.0,
-            lines: 1,
-            cut: Cut::Tail,
-            mono: false,
-        });
-        hide_text_under_guide_cards(
-            &mut scene,
-            &menu_with_a_download(Some(0.33), false),
-            1920.0,
-            1080.0,
-        );
+        let foot = corner_foot(1920.0, 1080.0);
+        let ([x, y, w, _], _) = guide_card_rect_at(1920.0, 1080.0, 1.0, 0.0, foot);
+        let words = |at: [f32; 2]| {
+            let mut scene = Scene::default();
+            scene.texts.push(Text {
+                content: "a window's title".to_string(),
+                x: at[0],
+                y: at[1],
+                size: 18.0,
+                color: [1.0, 1.0, 1.0, 1.0],
+                bold: false,
+                max_width: w * 0.5,
+                align: TextAlign::Left,
+                clip: None,
+                halo: 0.0,
+                lines: 1,
+                cut: Cut::Tail,
+                mono: false,
+            });
+            scene
+        };
+
+        let mut scene = words([x + w * 0.25, y + 10.0]);
+        for rect in corner_card_rects(&menu_with_a_download(Some(0.33), false), 1920.0, 1080.0, foot)
+        {
+            scene.hide_text_behind(rect);
+        }
         assert!(scene.texts.is_empty(), "wholly behind it, so wholly gone");
 
         // And a card that is not on screen takes nothing away.
-        let mut none = Scene::default();
-        none.texts.push(Text {
-            content: "a window's title".to_string(),
-            x: x + w * 0.25,
-            y: y + 10.0,
-            size: 18.0,
-            color: [1.0, 1.0, 1.0, 1.0],
-            bold: false,
-            max_width: w * 0.5,
-            align: TextAlign::Left,
-            clip: None,
-            halo: 0.0,
-            lines: 1,
-            cut: Cut::Tail,
-            mono: false,
-        });
-        hide_text_under_guide_cards(&mut none, &Guide::default(), 1920.0, 1080.0);
-        assert_eq!(none.texts.len(), 1);
+        assert!(corner_card_rects(&Guide::default(), 1920.0, 1080.0, foot).is_empty());
+    }
+
+    /// The cards ride between the start screen's line and the guide's own on
+    /// the flight the screens make, and meet each with no speed at all — so
+    /// opening the menu moves them instead of jumping them.
+    #[test]
+    fn the_cards_glide_between_the_two_lines_instead_of_jumping() {
+        let (width, height) = (1920.0, 1080.0);
+        let bar = card_foot(width, height, 0.0);
+        let guide = card_foot(width, height, 1.0);
+        assert_eq!(bar, bar_card_foot(height), "on the start screen's line");
+        assert_eq!(guide, corner_foot(width, height), "and on the guide's");
+        assert!(
+            (bar - guide).abs() > 1.0,
+            "the two lines are not one, or there would be nothing to glide"
+        );
+
+        // Never outside the two, and moving the same way throughout.
+        let steps: Vec<f32> = (0..=20)
+            .map(|i| card_foot(width, height, i as f32 / 20.0))
+            .collect();
+        let (low, high) = (bar.min(guide), bar.max(guide));
+        for foot in &steps {
+            assert!(*foot >= low - 0.01 && *foot <= high + 0.01, "{foot} escaped");
+        }
+        let direction = (guide - bar).signum();
+        for pair in steps.windows(2) {
+            assert!(
+                (pair[1] - pair[0]) * direction >= -0.001,
+                "it turned back: {pair:?}"
+            );
+        }
+
+        // Quadratic: half way is half way, and the ends are slow — the first
+        // twentieth covers far less than a twentieth of the way.
+        let half = card_foot(width, height, 0.5);
+        assert!((half - (bar + guide) * 0.5).abs() < 0.01, "half way is half");
+        let first = (steps[1] - steps[0]).abs() / (guide - bar).abs();
+        assert!(first < 0.02, "it leaves the start screen's line gently: {first}");
     }
 
     /// Three columns, the cursor in the middle one, and a search of the whole
