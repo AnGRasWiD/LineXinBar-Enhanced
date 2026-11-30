@@ -6378,7 +6378,11 @@ impl Shell {
 
         // Resolved before the GPU and panels are borrowed, since they read
         // `self` while it is mutably held below.
-        let show_menu = self.guide.is_menu();
+        // On screen, not only open: the column is drawn on its way out as well,
+        // and everything that rides on it goes with it. What a press is
+        // answered by is `is_menu`, which is false from the moment it is put
+        // away.
+        let show_menu = self.guide.is_showing();
         // And the other state in which the bar is deliberately in front of a
         // running application: the start screen, raised over it by the guide's
         // own row, by an application walking out from under it, or by the
@@ -7042,6 +7046,9 @@ impl Shell {
                 // The column sliding in. Over an application nothing else
                 // moves while it does: the start screen is in its card already.
                 || ui::guide_is_arriving(self.guide.age())
+                // And on its way out, which is the same flight the other way
+                // and wants the same frames.
+                || self.guide.leaving().is_some()
                 // And what is drawn on the cards, which fades up once the
                 // compositor has landed the windows under them.
                 || ui::card_fade(card_age) < 1.0
@@ -7101,6 +7108,7 @@ impl Shell {
         let windows_moving = (show_menu
             && (cards_moving
                 || ui::guide_is_arriving(self.guide.age())
+                || self.guide.leaving().is_some()
                 || ui::card_fade(card_age) < 1.0))
             || self.guide.pan_is_moving();
         // And the two that belong to a display rather than to the one being

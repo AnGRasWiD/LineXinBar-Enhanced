@@ -513,6 +513,10 @@ const TRANSPORT_FLIGHT: f32 = 0.12;
 /// screen, which reads as a fault rather than as two answers.
 const ARRIVING_FLIGHT: f32 = MEDIA_FLIGHT;
 
+/// How long the column takes to leave once the menu is put away: the time it
+/// takes to come in, so the two read as one movement and its reverse.
+pub const GUIDE_CLOSE: f32 = 0.28;
+
 /// One card of the install queue: what it says, and where it is in its own
 /// coming and going.
 ///
@@ -565,6 +569,11 @@ pub struct Guide {
     elsewhere_linear: f32,
     /// When the menu was last opened; drives the slide-in animation.
     opened_at: Option<Instant>,
+    /// When the menu began to close, while it is on its way out. The column
+    /// goes the way it came — sliding off to the left — over [`GUIDE_CLOSE`],
+    /// and it is drawn until it has: nothing on screen vanishes before its
+    /// transition has ended.
+    closed_at: Option<Instant>,
     /// Eased position of the selected menu entry's chip, which slides down the
     /// column rather than jumping from row to row, and how fast it is going.
     menu_highlight: crate::menu::Glide,
@@ -684,11 +693,29 @@ impl Guide {
         self.pane.unwrap_or(Pane::Menu)
     }
 
-    /// Seconds since the menu was opened, for the entrance animation.
+    /// Seconds since the menu was opened, for the entrance animation — or, once
+    /// it has been put away, how long it still has to go before it is gone: the
+    /// same number run backwards, so the column leaves the way it came in.
+    ///
+    /// One number for both directions is what makes the exit the entrance
+    /// reversed and not a second animation that has to be kept in step with
+    /// the first: everything that slides, fades or lifts with the menu's age
+    /// does so on the way out as well, without being told.
     pub fn age(&self) -> f32 {
+        if let Some(gone) = self.leaving() {
+            return GUIDE_CLOSE * (1.0 - gone);
+        }
         self.opened_at
             .map(|at| at.elapsed().as_secs_f32())
             .unwrap_or(f32::MAX)
+    }
+
+    /// Whether the menu is on screen at all: open, or still on its way out.
+    /// What the shell draws the column for, as against [`Guide::is_menu`],
+    /// which is what a press is answered by and is false the moment the menu is
+    /// put away.
+    pub fn is_showing(&self) -> bool {
+        self.is_menu() || self.leaving().is_some()
     }
 
     /// Replay the entrance animation without resetting what is selected —
@@ -1739,14 +1766,31 @@ impl Guide {
         // put away while a video had its directions opens with them back.
         self.elsewhere_linear = 0.0;
         self.opened_at = Some(Instant::now());
+        self.closed_at = None;
         self.menu_highlight = crate::menu::Glide::default();
         self.pan = None;
     }
 
     pub fn close(&mut self) {
+        // Remembered as the moment the column starts to leave, so it is drawn
+        // going rather than gone. Only when it was up: closing a menu that is
+        // not open has nothing to play.
+        if self.mode == Some(Mode::Menu) {
+            self.closed_at = Some(Instant::now());
+        }
         self.mode = Some(Mode::Bar);
         self.power = None;
     }
+
+    /// How far the column has gone on its way out, 0 standing and 1 gone, or
+    /// `None` when it is not leaving. The eased half of the same flight the
+    /// column comes in on, run the other way.
+    pub fn leaving(&self) -> Option<f32> {
+        let at = self.closed_at?;
+        let gone = at.elapsed().as_secs_f32() / GUIDE_CLOSE;
+        (gone < 1.0).then_some(gone)
+    }
+
 
     pub fn show_start_screen_over_app(&mut self) {
         self.mode = Some(Mode::BarOverApp);
@@ -3938,6 +3982,41 @@ mod tests {
         }
         assert_eq!(guide.cards().count(), 0);
         assert!(!guide.download_is_moving());
+    }
+
+    /// Putting the menu away does not take the column off the screen on the
+    /// frame it is put away: it is still showing, and its age runs back from
+    /// where the entrance left it to nothing, so everything that rides on the
+    /// age — the slide, the fade — plays the entrance in reverse.
+    #[test]
+    fn the_column_leaves_the_way_it_came_in() {
+        let mut guide = Guide::default();
+        guide.open();
+        guide.backdate_open(1.0);
+        assert!(guide.is_menu() && guide.is_showing());
+        assert!(guide.leaving().is_none());
+        let settled = guide.age();
+        assert!(settled > GUIDE_CLOSE, "long since in");
+
+        guide.close();
+        assert!(!guide.is_menu(), "a press is no longer answered by the menu");
+        assert!(guide.is_showing(), "but it is still drawn, on its way out");
+        let first = guide.age();
+        assert!(first > GUIDE_CLOSE * 0.9, "it leaves from where it stood: {first}");
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        let part = guide.age();
+        assert!(part < first && part > 0.0, "and the age runs back: {first} -> {part}");
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        assert!(!guide.is_showing(), "gone once the flight is over");
+        assert!(guide.leaving().is_none());
+    }
+
+    /// Closing a menu that is not open has nothing to play.
+    #[test]
+    fn a_menu_that_was_never_open_does_not_leave() {
+        let mut guide = Guide::default();
+        guide.close();
+        assert!(!guide.is_showing());
     }
 
     /// A card asked for while others are already standing comes in from the
