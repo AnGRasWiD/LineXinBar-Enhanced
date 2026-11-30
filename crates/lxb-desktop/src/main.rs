@@ -26845,11 +26845,13 @@ impl Shell {
                     .cover_of(&ended.app_name)
                     .map(str::to_string)
                     .unwrap_or_else(|| heroic::mark().to_string());
-                self.notifications.announce(
+                if self.notifications.announce(
                     &ended.title,
                     crate::i18n::text("epic-files-checked"),
                     &icon,
-                );
+                ) {
+                    self.sounds.notified();
+                }
                 self.load_notification_icons();
                 self.sync_notification_panel();
                 self.needs_redraw = true;
@@ -26869,11 +26871,13 @@ impl Shell {
                 .cover_of(&ended.app_name)
                 .map(str::to_string)
                 .unwrap_or_else(|| heroic::mark().to_string());
-            self.notifications.announce(
+            if self.notifications.announce(
                 &ended.title,
                 crate::i18n::text("shell-the-download-has-finished"),
                 &icon,
-            );
+            ) {
+                self.sounds.notified();
+            }
             self.load_notification_icons();
             self.sync_notification_panel();
             self.needs_redraw = true;
@@ -26916,11 +26920,13 @@ impl Shell {
                 .cover_of(&ended.app_name)
                 .map(str::to_string)
                 .unwrap_or_else(|| heroic::mark().to_string());
-            self.notifications.announce(
+            if self.notifications.announce(
                 &ended.title,
                 crate::i18n::text("shell-has-been-removed"),
                 &icon,
-            );
+            ) {
+                self.sounds.notified();
+            }
             self.load_notification_icons();
             self.sync_notification_panel();
             self.needs_redraw = true;
@@ -28926,11 +28932,13 @@ impl Shell {
         } else if let Some(name) = name {
             // Quiet news, on the same terms a finished download is: somebody
             // pressed Uninstall and walked away, and the helper has answered.
-            self.notifications.announce(
+            if self.notifications.announce(
                 &name,
                 crate::i18n::text("shell-has-been-removed"),
                 proton::mark(),
-            );
+            ) {
+                self.sounds.notified();
+            }
             self.load_notification_icons();
             self.sync_notification_panel();
         }
@@ -40414,11 +40422,13 @@ impl Shell {
             .unwrap_or_else(|| icons::STEAM.to_string());
         tracing::info!(app_id, name, "announcing a finished download");
         self.said_a_download_finished = Some(app_id);
-        self.notifications.announce(
+        if self.notifications.announce(
             name,
             crate::i18n::text("shell-the-download-has-finished"),
             &icon,
-        );
+        ) {
+            self.sounds.notified();
+        }
         // No `Sounds::notified` here, and that is the whole point — see above.
         // The rest is what every other announcement does: the open panel is a
         // list of the very thing that has just changed, and the picture has to
@@ -40446,11 +40456,13 @@ impl Shell {
             .map(|path| path.to_string_lossy().into_owned())
             .unwrap_or_else(|| icons::STEAM.to_string());
         tracing::info!(app_id, name, "announcing a finished removal");
-        self.notifications.announce(
+        if self.notifications.announce(
             &name,
             crate::i18n::text("shell-has-been-removed"),
             &icon,
-        );
+        ) {
+            self.sounds.notified();
+        }
         self.load_notification_icons();
         self.sync_notification_panel();
         self.needs_redraw = true;
@@ -40476,11 +40488,13 @@ impl Shell {
     /// lands at whatever moment the line happened to finish.
     fn say_steam_is_ready(&mut self) {
         tracing::info!("announcing that Steam has finished setting itself up");
-        self.notifications.announce(
+        if self.notifications.announce(
             "Steam",
             crate::i18n::text("shell-steam-is-ready-open-it-to-sign-in"),
             icons::STEAM,
-        );
+        ) {
+            self.sounds.notified();
+        }
         self.load_notification_icons();
         self.sync_notification_panel();
         self.needs_redraw = true;
@@ -40497,7 +40511,9 @@ impl Shell {
         } else {
             crate::message!("name-has-been-removed", "name" => name)
         };
-        self.notifications.announce(name, &body, &program.mark());
+        if self.notifications.announce(name, &body, &program.mark()) {
+            self.sounds.notified();
+        }
         self.load_notification_icons();
         self.sync_notification_panel();
         self.needs_redraw = true;
