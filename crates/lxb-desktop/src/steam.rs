@@ -2059,8 +2059,12 @@ impl Steam {
     /// shell's own — see [`Steam::setup_phase`], where the mapping is written
     /// down.
     pub fn setup_card_verb(&self) -> Option<&'static str> {
+        Self::setup_card_key(self.setting_up.as_ref()?)
+    }
+
+    /// The same, for any step: which phrase of the shell's own says it.
+    fn setup_card_key(step: &lxb_steam::setup::Step) -> Option<&'static str> {
         use lxb_steam::setup::Part;
-        let step = self.setting_up.as_ref()?;
         let runtime = step.part == Some(Part::Runtime);
         Some(match (step.said.as_str(), runtime) {
             // The runtime is the second of the two packages a first start
@@ -2096,11 +2100,34 @@ impl Steam {
         crate::i18n::text(key)
     }
 
+    /// What the setup is doing, in the shell's own words, naming the package it
+    /// is on — the one sentence the row, the panel and the card all say, so the
+    /// three cannot give three accounts of one install.
+    ///
+    /// `None` where there is no setup, and for a line that has no phrase of its
+    /// own: Valve's words are not put on a screen.
+    fn setup_sentence(step: &lxb_steam::setup::Step) -> String {
+        match Self::setup_card_key(step) {
+            Some(said) => crate::i18n::builtin(said).to_string(),
+            None => Self::setup_phase(&step.said).to_owned(),
+        }
+    }
+
+    /// What the setup is saying right now, whole, for the corner's card: the
+    /// sentence the row and the panel say, from the first moment there is a
+    /// setup and not only once the updater has written a line the shell knows.
+    /// Before that line it is "getting Steam ready", which is true and is the
+    /// reason the card stood in the corner a few seconds after the press.
+    pub fn setup_card_sentence(&self) -> Option<String> {
+        self.setting_up.as_ref().map(Self::setup_sentence)
+    }
+
     pub fn standing(&self) -> Option<String> {
         if let Some(step) = &self.setting_up {
+            let said = Self::setup_sentence(step);
             return Some(match step.percent {
-                Some(percent) => format!("{} · {percent}%", Self::setup_phase(&step.said)),
-                None => Self::setup_phase(&step.said).to_owned(),
+                Some(percent) => format!("{said} · {percent}%"),
+                None => said,
             });
         }
         if self.loading_library() {
@@ -4926,8 +4953,8 @@ impl Steam {
                         crate::i18n::text("shell-this-only-happens-once").to_string(),
                     ),
                     dialog::Line::Note(match step.percent {
-                        Some(percent) => format!("{}  ·  {percent}%", Self::setup_phase(&step.said)),
-                        None => Self::setup_phase(&step.said).to_owned(),
+                        Some(percent) => format!("{}  ·  {percent}%", Self::setup_sentence(step)),
+                        None => Self::setup_sentence(step),
                     }),
                     // The bar where there is something to count, and the lights
                     // where there is not. The two are the same height, so the

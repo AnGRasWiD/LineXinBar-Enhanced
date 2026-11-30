@@ -40301,10 +40301,10 @@ impl Shell {
         // Steam installing itself — the stage the row names, and which of the
         // two packages a first start fetches it is on. See
         // [`steam::Steam::setup_card_verb`].
-        if let Some(said) = self.steam.setup_card_verb() {
+        if let Some(said) = self.steam.setup_card_sentence() {
             card(
                 crate::icons::STEAM,
-                crate::i18n::builtin(said).to_string(),
+                said,
                 self.steam.setup_progress().map(|share| f32::from(share) / 100.0),
             );
         }
