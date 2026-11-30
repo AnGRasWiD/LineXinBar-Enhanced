@@ -7730,7 +7730,9 @@ impl Shell {
                         close_target: close_target.as_deref(),
                         screen: screen_label.as_deref(),
                         cards: &guide_cards,
-                        highlight: guide_highlight,
+                        // The big frame gave way to the ball, which marks the
+                        // chosen card from under it.
+                        highlight: None,
                         menu_highlight: guide_menu_highlight,
                         // What the sidebar's glass is laid over: the backdrop
                         // surface below, drawn as softly as this.
@@ -7752,6 +7754,14 @@ impl Shell {
                 );
                 scene.quads.extend(guide.quads);
                 scene.texts.extend(guide.texts);
+                // The ball under the chosen card, gliding to the next when the
+                // choice moves.
+                if let Some(card) = guide_highlight {
+                    let target = ui::selection_ball_target(card, height as f32);
+                    let at = self.guide.animate_ball(target, dt);
+                    let focus = if self.guide.pane() == guide::Pane::Windows { 1.0 } else { 0.3 };
+                    scene.quads.push(ui::selection_ball(at, focus));
+                }
             }
 
             // The corner stays where it is while the menu is up, and while it

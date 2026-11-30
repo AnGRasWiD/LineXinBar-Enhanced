@@ -577,6 +577,9 @@ pub struct Guide {
     /// Eased position of the selected menu entry's chip, which slides down the
     /// column rather than jumping from row to row, and how fast it is going.
     menu_highlight: crate::menu::Glide,
+    /// The small ball that marks the chosen window card and glides to the next
+    /// one when the choice moves, as the chip does down the column.
+    ball: crate::menu::Glide,
     /// How far the whole menu has slid to the left to bring the cards into
     /// view, in logical pixels, where it is heading, and how fast it is going.
     ///
@@ -800,7 +803,18 @@ impl Guide {
     /// is not sliding anywhere. See [`crate::menu::Glide::is_moving`] for why
     /// this has to be said at all.
     pub fn highlight_is_moving(&self) -> bool {
-        self.is_menu() && self.menu_highlight.is_moving()
+        self.is_menu() && (self.menu_highlight.is_moving() || self.ball.is_moving())
+    }
+
+    /// One frame of the ball towards `target`.
+    pub fn animate_ball(&mut self, target: [f32; 4], dt: f32) -> [f32; 4] {
+        self.ball.towards(target, dt)
+    }
+
+    /// Forget where the ball was, so the next time the menu opens it appears on
+    /// its card instead of gliding in from wherever it was left.
+    pub fn rest_ball(&mut self) {
+        self.ball = crate::menu::Glide::default();
     }
 
     /// Slide the menu one frame towards `target` — how far left the layout
@@ -1768,6 +1782,7 @@ impl Guide {
         self.opened_at = Some(Instant::now());
         self.closed_at = None;
         self.menu_highlight = crate::menu::Glide::default();
+        self.rest_ball();
         self.pan = None;
     }
 

@@ -2351,6 +2351,34 @@ pub enum Typing<'a> {
     Name(&'a str),
 }
 
+/// The ball that marks the chosen window card: a small disc on the card's lower
+/// edge, `at` being the square it is drawn in. Quiet while the sidebar has the
+/// selection, as the frame is.
+pub fn selection_ball(at: [f32; 4], alpha: f32) -> Quad {
+    let theme = theme();
+    Quad {
+        x: at[0],
+        y: at[1],
+        w: at[2],
+        h: at[3],
+        slot: SOLID_SLOT,
+        color: theme.accent.a(0.95 * alpha),
+        radius: at[2] * 0.5,
+        ..Quad::default()
+    }
+}
+
+/// Where the ball stands for a card: centred under it.
+pub fn selection_ball_target(card: [f32; 4], height: f32) -> [f32; 4] {
+    let side = 14.0 * guide_scale(height);
+    [
+        card[0] + (card[2] - side) * 0.5,
+        card[1] + card[3] + 12.0 * guide_scale(height),
+        side,
+        side,
+    ]
+}
+
 /// The corner's own marks — the battery, the time and the wireless fan — built
 /// from the right edge leftwards.
 ///
