@@ -7758,10 +7758,24 @@ impl Shell {
                 // The ball under the chosen card, gliding to the next when the
                 // choice moves.
                 if let Some(card) = guide_highlight {
-                    let target = ui::selection_ball_target(card, height as f32);
-                    let at = self.guide.animate_ball(target, dt);
-                    let focus = if self.guide.pane() == guide::Pane::Windows { 1.0 } else { 0.3 };
-                    scene.quads.push(ui::selection_ball(at, focus));
+                    let goal = ui::selection_ball_target(card, height as f32);
+                    // While the sidebar has the selection the ball waits
+                    // there, unseen, so that moving to the cards makes it
+                    // glide out of the column instead of appearing.
+                    let home = guide_menu_highlight.map_or(goal, |chip| {
+                        let side = goal[2];
+                        [
+                            chip[0] + (chip[2] - side) * 0.5 - self.guide.pan(),
+                            chip[1] + (chip[3] - side) * 0.5,
+                            side,
+                            side,
+                        ]
+                    });
+                    let on_cards = self.guide.pane() == guide::Pane::Windows;
+                    let at = self.guide.animate_ball(if on_cards { goal } else { home }, dt);
+                    let whole = (goal[0] - home[0]).hypot(goal[1] - home[1]).max(1.0);
+                    let left = (goal[0] - at[0]).hypot(goal[1] - at[1]);
+                    scene.quads.push(ui::selection_ball(at, (1.0 - left / whole).clamp(0.0, 1.0)));
                 }
             }
 

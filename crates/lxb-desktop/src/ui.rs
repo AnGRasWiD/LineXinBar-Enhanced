@@ -5440,10 +5440,13 @@ pub fn build_guide(view: GuideView, width: f32, height: f32) -> Scene {
         .menu_highlight
         .unwrap_or_else(|| menu_item_rect(&items, selected, width, height, media_open));
     let glow_h = hh * 2.6;
+    // A tile is small: its glow is a round one around it, not the wide band a
+    // full-width row gets, which spilled out of the panel as an oval.
+    let glow_w = if hw < sidebar_w * 0.5 { hw * 2.6 } else { sidebar_w * 1.1 };
     quads.push(Quad {
-        x: sidebar_x + hx + hw * 0.5 - sidebar_w * 0.55,
+        x: sidebar_x + hx + hw * 0.5 - glow_w * 0.5,
         y: hy + hh * 0.5 - glow_h * 0.5,
-        w: sidebar_w * 1.1,
+        w: glow_w,
         h: glow_h,
         slot: GLOW_SLOT,
         color: theme.accent.a((0.13 + 0.05 * pulse) * pane_focus * slide),
