@@ -1061,8 +1061,8 @@ pub fn power_button_rect(width: f32, height: f32) -> [f32; 4] {
 /// region of the screen.
 pub fn sidebar_panel_rect(width: f32, height: f32) -> [f32; 4] {
     let scale = guide_scale(height);
-    let inset = PANEL_INSET * scale;
     let sidebar_w = overview::sidebar_width(width as f64, height as f64) as f32;
+    let inset = PANEL_INSET * scale;
     [inset, inset, sidebar_w - inset * 2.0, height - inset * 2.0]
 }
 
@@ -2351,32 +2351,28 @@ pub enum Typing<'a> {
     Name(&'a str),
 }
 
-/// The ball that marks the chosen window card: a small disc on the card's lower
-/// edge, `at` being the square it is drawn in. Quiet while the sidebar has the
-/// selection, as the frame is.
-pub fn selection_ball(at: [f32; 4], alpha: f32) -> Quad {
+/// The outline that marks what is chosen, on the sidebar or on a window card:
+/// one frame that glides between them. `at` is the rectangle it is drawn in.
+pub fn selection_frame(at: [f32; 4], height: f32) -> Quad {
     let theme = theme();
+    let scale = guide_scale(height);
     Quad {
         x: at[0],
         y: at[1],
         w: at[2],
         h: at[3],
         slot: SOLID_SLOT,
-        color: theme.accent.a(0.95 * alpha),
-        radius: at[2] * 0.5,
+        color: theme.accent.a(0.95),
+        radius: (at[2].min(at[3]) * 0.3).min(CARD_RADIUS * scale + 5.0 * scale),
+        border: 3.0 * scale,
         ..Quad::default()
     }
 }
 
-/// Where the ball stands for a card: centred under it.
-pub fn selection_ball_target(card: [f32; 4], height: f32) -> [f32; 4] {
-    let side = 14.0 * guide_scale(height);
-    [
-        card[0] + (card[2] - side) * 0.5,
-        card[1] + card[3] + 12.0 * guide_scale(height),
-        side,
-        side,
-    ]
+/// A rectangle grown by `by` on every side.
+pub fn grown(rect: [f32; 4], by: f32, height: f32) -> [f32; 4] {
+    let by = by * guide_scale(height);
+    [rect[0] - by, rect[1] - by, rect[2] + by * 2.0, rect[3] + by * 2.0]
 }
 
 /// The corner's own marks — the battery, the time and the wireless fan — built
@@ -5228,7 +5224,6 @@ pub fn build_guide(view: GuideView, width: f32, height: f32) -> Scene {
     let card_fade = card_fade(view.card_age);
 
     let theme = theme();
-    let sidebar_w = overview::sidebar_width(width as f64, height as f64) as f32;
     // Where the column stands: sliding in from the left edge for the first
     // quarter of a second, and — on a display too narrow for the column and the
     // cards side by side — slid back towards it by however far the view has
@@ -5439,19 +5434,6 @@ pub fn build_guide(view: GuideView, width: f32, height: f32) -> Scene {
     let [hx, hy, hw, hh] = view
         .menu_highlight
         .unwrap_or_else(|| menu_item_rect(&items, selected, width, height, media_open));
-    let glow_h = hh * 2.6;
-    // A tile is small: its glow is a round one around it, not the wide band a
-    // full-width row gets, which spilled out of the panel as an oval.
-    let glow_w = if hw < sidebar_w * 0.5 { hw * 2.6 } else { sidebar_w * 1.1 };
-    quads.push(Quad {
-        x: sidebar_x + hx + hw * 0.5 - glow_w * 0.5,
-        y: hy + hh * 0.5 - glow_h * 0.5,
-        w: glow_w,
-        h: glow_h,
-        slot: GLOW_SLOT,
-        color: theme.accent.a((0.13 + 0.05 * pulse) * pane_focus * slide),
-        ..Quad::default()
-    });
     // The selected capsule is lit glass rather than a filled shape: same
     // material as the buttons under it, tilted towards the accent and
     // catching more light.
