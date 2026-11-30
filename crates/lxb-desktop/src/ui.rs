@@ -14740,6 +14740,18 @@ pub fn build_toasts(cards: &[ToastCard], width: f32, height: f32, behind: f32) -
 /// them, for the same reason the card layout is shared with the compositor:
 /// two places computing one rectangle have to agree, and a bubble that cut its
 /// hole somewhere other than where it landed is worse than one that cut none.
+/// Where the first bubble's top edge stands: below the corner's own line, which
+/// is the clock, the wireless fan and the battery, with the bubbles' own gap
+/// between.
+///
+/// The battery's cell is the tallest thing on that line, so it is what the
+/// bubbles clear — and it is measured from the line's middle, which is where
+/// every mark in the corner is centred. See [`corner_line`].
+fn toast_top(height: f32) -> f32 {
+    let scale = guide_scale(height);
+    corner_line(scale) + BATTERY_MARK * scale * 0.5 + TOAST_GAP * scale
+}
+
 fn toast_layout(cards: &[ToastCard], width: f32, height: f32) -> Vec<([f32; 4], f32)> {
     let scale = guide_scale(height);
     let card_w = toast_width(width, height);
@@ -14751,7 +14763,11 @@ fn toast_layout(cards: &[ToastCard], width: f32, height: f32) -> Vec<([f32; 4], 
     let travel = card_w + inset * 2.0;
 
     let mut placed = Vec::with_capacity(cards.len());
-    let mut y = inset;
+    // Below the corner's own line — the clock, the wireless fan and the
+    // battery — rather than on top of it. A bubble stood at the same inset the
+    // corner does and covered the three of them for as long as it was up, which
+    // is exactly when somebody glances at the clock.
+    let mut y = toast_top(height);
     for card in cards {
         // Each card is as tall as what is written on it, so a stack of them is
         // summed rather than multiplied out.
@@ -14937,7 +14953,10 @@ fn corner_cards(guide: &Guide) -> (f32, f32) {
         (guide.download(), 0.0),
         (guide.working_at(), guide.working_row()),
     ] {
-        let taken = TOAST_HEIGHT + (TOAST_HEIGHT + TOAST_GAP) * row.max(0.0);
+        // In the menu the queue is only its foot card, so the machine's own
+        // work stands on the row above it and no higher, however long the queue
+        // is on the start screen. See [`queue_gone`].
+        let taken = TOAST_HEIGHT + (TOAST_HEIGHT + TOAST_GAP) * row.clamp(0.0, 1.0);
         let open = open.clamp(0.0, 1.0);
         if taken * open > reach.0 * reach.1 {
             reach = (taken, open);
@@ -15015,17 +15034,36 @@ fn guide_legend_line(guide: &Guide, width: f32, height: f32) -> LegendLine {
 /// The rectangles the corner's cards are standing on, for whatever has to take
 /// the words under them away — the start screen's, which assembles its labels
 /// apart from the glass and would otherwise print them straight through it.
-pub fn corner_card_rects(guide: &Guide, width: f32, height: f32, foot: f32) -> Vec<[f32; 4]> {
+pub fn corner_card_rects(
+    guide: &Guide,
+    width: f32,
+    height: f32,
+    foot: f32,
+    home: f32,
+) -> Vec<[f32; 4]> {
     let mut rects = Vec::new();
     let open = guide.download().clamp(0.0, 1.0);
+    let count = guide.installs().len();
     if open > 0.0 {
-        for row in 0..guide.installs().len() {
-            rects.push(guide_card_rect_at(width, height, open, row as f32, foot).0);
+        for row in 0..count {
+            let kept = 1.0 - queue_gone(row, count, home);
+            rects.push(guide_card_rect_at(width, height, open * kept, row as f32, foot).0);
+        }
+        if count > 1 {
+            let rose = ease(
+                (1..count).map(|row| queue_gone(row, count, home)).sum::<f32>()
+                    / (count - 1) as f32,
+            );
+            let mut badge = queue_count_rect(width, height, open, foot);
+            badge[1] += (height - badge[1]) * (1.0 - rose);
+            rects.push(badge);
         }
     }
     let working = guide.working_at().clamp(0.0, 1.0);
     if working > 0.0 && guide.working().is_some() {
-        rects.push(guide_card_rect_at(width, height, working, guide.working_row(), foot).0);
+        let row = guide.working_row();
+        let row = row - (row - row.min(1.0)) * ease(home.clamp(0.0, 1.0));
+        rects.push(guide_card_rect_at(width, height, working, row, foot).0);
     }
     rects
 }
@@ -15059,6 +15097,7 @@ fn push_download_card(
     width: f32,
     height: f32,
     foot: f32,
+    home: f32,
     scale: f32,
 ) {
     let open = guide.download().clamp(0.0, 1.0);
@@ -15071,7 +15110,11 @@ fn push_download_card(
     // three things happening, and one card would be silent about two of them.
     let phase = 0.5 + 0.5 * (time * std::f32::consts::TAU / PULSE_PERIOD).sin();
     for (row, coming) in installs.iter().enumerate() {
-        let (rect, alpha) = guide_card_rect_at(width, height, open, row as f32, foot);
+        // In the menu only the card at the foot stays, and the rest leave off
+        // the right edge — on the same flight the screens make, so they are
+        // seen going rather than gone. How far each has gone is `gone`.
+        let gone = queue_gone(row, guide.installs().len(), home);
+        let (rect, alpha) = guide_card_rect_at(width, height, open * (1.0 - gone), row as f32, foot);
         if alpha <= 0.0 {
             continue;
         }
@@ -15126,10 +15169,133 @@ pub fn push_corner_cards(
     width: f32,
     height: f32,
     foot: f32,
+    home: f32,
 ) {
     let scale = guide_scale(height);
-    push_download_card(scene, guide, slots, behind, time, width, height, foot, scale);
-    push_working_card(scene, guide, slots, behind, time, width, height, foot, scale);
+    push_download_card(scene, guide, slots, behind, time, width, height, foot, home, scale);
+    push_working_card(scene, guide, slots, behind, time, width, height, foot, home, scale);
+    push_queue_count(scene, guide, behind, width, height, foot, home, slots, scale);
+}
+
+/// Where the small badge that counts the rest of the queue stands: to the left
+/// of the card at the foot, a square as tall as the card is, with the bubbles'
+/// own gap between them.
+///
+/// Beside the card rather than over it, so that it never lands on the legend,
+/// which climbs over the card and would otherwise have the badge to climb over
+/// as well. It rides the card's own flight, because it is part of what the card
+/// says: that this is the first of several.
+fn queue_count_rect(width: f32, height: f32, open: f32, foot: f32) -> [f32; 4] {
+    let scale = guide_scale(height);
+    let card = guide_card_rect_at(width, height, open, 0.0, foot).0;
+    let side = card[3];
+    [
+        (card[0] - TOAST_GAP * scale - side).max(0.0),
+        card[1],
+        side,
+        side,
+    ]
+}
+
+/// The badge itself: a plus and how many more are in the queue, on the same
+/// glass as the cards, once the menu is up and the others have left.
+///
+/// Not a card about an install, so it draws none of a card's furniture — no
+/// picture, no groove, no reading. It comes in as the others go, by how many of
+/// them have left, and never stands beside a queue that is all on screen,
+/// because then there is nothing for it to count.
+fn push_queue_count(
+    scene: &mut Scene,
+    guide: &Guide,
+    behind: f32,
+    width: f32,
+    height: f32,
+    foot: f32,
+    home: f32,
+    slots: &dyn SlotLookup,
+    scale: f32,
+) {
+    let open = guide.download().clamp(0.0, 1.0);
+    let count = guide.installs().len();
+    let hidden = count.saturating_sub(1);
+    if open <= 0.0 || hidden == 0 {
+        return;
+    }
+    let gone: f32 = (1..count).map(|row| queue_gone(row, count, home)).sum::<f32>() / hidden as f32;
+    // It rises from the foot of the display as the others leave off the side:
+    // `rose` is how far it has come, on the same ease the screens use, and the
+    // distance it comes is however far its place is from the bottom edge, so it
+    // is wholly out of sight where it starts rather than faded in on the spot.
+    let rose = ease(gone);
+    if rose <= 0.0 {
+        return;
+    }
+    let alpha = ease(open);
+    let theme = theme();
+    let mut rect = queue_count_rect(width, height, open, foot);
+    rect[1] += (height - rect[1]) * (1.0 - rose);
+    if rect[1] >= height {
+        return;
+    }
+    scene.hide_text_behind(rect);
+    scene.quads.extend(sidebar_surface(rect, scale, behind, alpha));
+
+    // The plus above the number, both on the badge's middle.
+    let mark = rect[3] * 0.30;
+    scene.quads.push(icon_quad(
+        slots.glyph(icons::ADD),
+        Some(icons::ADD),
+        rect[0] + (rect[2] - mark) * 0.5,
+        rect[1] + rect[3] * 0.20,
+        mark,
+        alpha,
+        theme.glass_raised.a(0.5 * alpha),
+    ));
+    let size = 28.0 * scale;
+    scene.texts.push(Text {
+        content: hidden.to_string(),
+        x: rect[0],
+        y: rect[1] + rect[3] * 0.64 - size * 0.5,
+        size,
+        color: theme.text.a(0.97 * alpha),
+        bold: true,
+        max_width: rect[2],
+        align: TextAlign::Center,
+        clip: None,
+        halo: TOAST_HALO * alpha,
+        lines: 1,
+        cut: Cut::Tail,
+        mono: false,
+    });
+}
+
+/// How far a card of the queue has left the screen, 0 where it stands and 1
+/// where it is gone, for a menu `home` of the way open.
+///
+/// The card at the foot — row nought — never leaves: it is the one that says
+/// something is being installed, and the menu keeps it. Every other card goes
+/// off the right edge as the menu comes in, the one furthest from the foot
+/// first, so the pile unstacks from the top and the whole of it is out of the
+/// way by the time the menu is up. A single card has nothing to leave and the
+/// rest of the arithmetic is nothing to it.
+fn queue_gone(row: usize, count: usize, home: f32) -> f32 {
+    if row == 0 || count <= 1 {
+        return 0.0;
+    }
+    // Stairs: each card has a stretch of the flight of its own, half of it
+    // long, and the stretches start one after another — the top card first and
+    // the one nearest the foot last, the last finishing exactly as the menu
+    // arrives. Wide enough apart to be seen as steps and close enough to read
+    // as one movement. With a single card to leave there is nothing to stagger
+    // and it takes the whole flight.
+    let others = count - 1;
+    if others == 1 {
+        return ease(home.clamp(0.0, 1.0));
+    }
+    let place = (count - 1 - row) as f32;
+    let window = 0.5;
+    let start = place / (others - 1) as f32 * (1.0 - window);
+    ease(((home.clamp(0.0, 1.0) - start) / window).clamp(0.0, 1.0))
 }
 
 /// The card beside it that says what the machine is doing to itself: an update
@@ -15156,13 +15322,18 @@ fn push_working_card(
     width: f32,
     height: f32,
     foot: f32,
+    home: f32,
     scale: f32,
 ) {
     let open = guide.working_at().clamp(0.0, 1.0);
     let Some(working) = guide.working().filter(|_| open > 0.0) else {
         return;
     };
-    let (rect, alpha) = guide_card_rect_at(width, height, open, guide.working_row(), foot);
+    // It comes down to the row above the foot card as the rest of the queue
+    // leaves, on the same flight, so it is never left standing over a gap.
+    let row = guide.working_row();
+    let row = row - (row - row.min(1.0)) * ease(home.clamp(0.0, 1.0));
+    let (rect, alpha) = guide_card_rect_at(width, height, open, row, foot);
     if alpha <= 0.0 {
         return;
     }
@@ -24260,6 +24431,7 @@ mod tests {
             width,
             height,
             card_foot(width, height, 1.0),
+            1.0,
         );
         scene.quads.extend(cards.quads);
         scene.texts.extend(cards.texts);
@@ -33160,20 +33332,30 @@ mod tests {
         assert_eq!(above[2], corner[2]);
         assert!((corner[1] - (above[1] + above[3]) - TOAST_GAP * guide_scale(height)).abs() < 0.01);
 
-        let scene = guide_scene_with(
-            &guide,
-            None,
-            None,
-            &[],
-            None,
-            &GamePictures {
-                icon: Some(71),
-                cover: None,
-            },
-            0.0,
-            None,
-        );
-        let said_in = |rect: [f32; 4]| -> Vec<String> {
+        // On the start screen the whole queue stands, one card to each install.
+        let slots = GamePictures {
+            icon: Some(71),
+            cover: None,
+        };
+        let on_the_start_screen = {
+            let mut scene = Scene::default();
+            push_corner_cards(
+                &mut scene,
+                &guide,
+                &slots,
+                0.0,
+                0.0,
+                width,
+                height,
+                card_foot(width, height, 0.0),
+                0.0,
+            );
+            scene
+        };
+        let foot = card_foot(width, height, 0.0);
+        let corner = guide_card_rect_at(width, height, 1.0, 0.0, foot).0;
+        let above = guide_card_rect_at(width, height, 1.0, 1.0, foot).0;
+        let said_in = |scene: &Scene, rect: [f32; 4]| -> Vec<String> {
             scene
                 .texts
                 .iter()
@@ -33187,13 +33369,51 @@ mod tests {
                 .collect()
         };
         assert_eq!(
-            said_in(corner),
+            said_in(&on_the_start_screen, corner),
             vec!["Downloading Among Us".to_string(), "33%".to_string()]
         );
         assert_eq!(
-            said_in(above),
+            said_in(&on_the_start_screen, above),
             vec!["Installing RetroArch".to_string(), "50%".to_string()]
         );
+
+        // In the menu only the card at the foot stays, and a badge says how
+        // many more there are: the rest have left off the right edge.
+        let in_the_menu = {
+            let mut scene = Scene::default();
+            push_corner_cards(
+                &mut scene,
+                &guide,
+                &slots,
+                0.0,
+                0.0,
+                width,
+                height,
+                card_foot(width, height, 1.0),
+                1.0,
+            );
+            scene
+        };
+        let foot = card_foot(width, height, 1.0);
+        let corner = guide_card_rect_at(width, height, 1.0, 0.0, foot).0;
+        let above = guide_card_rect_at(width, height, 1.0, 1.0, foot).0;
+        assert_eq!(
+            said_in(&in_the_menu, corner),
+            vec!["Downloading Among Us".to_string(), "33%".to_string()],
+            "the card at the foot stays"
+        );
+        assert!(
+            said_in(&in_the_menu, above).is_empty(),
+            "and the one above it has gone"
+        );
+        let badge = queue_count_rect(width, height, 1.0, foot);
+        assert_eq!(
+            said_in(&in_the_menu, badge),
+            vec!["1".to_string()],
+            "and one square says there is one more"
+        );
+        assert!((badge[2] - badge[3]).abs() < 0.01, "a square");
+        assert!(badge[0] + badge[2] < corner[0], "to the left of the card");
     }
 
     /// The machine's own work gets the same card, wearing the update mark, and
@@ -33338,14 +33558,19 @@ mod tests {
         };
 
         let mut scene = words([x + w * 0.25, y + 10.0]);
-        for rect in corner_card_rects(&menu_with_a_download(Some(0.33), false), 1920.0, 1080.0, foot)
-        {
+        for rect in corner_card_rects(
+            &menu_with_a_download(Some(0.33), false),
+            1920.0,
+            1080.0,
+            foot,
+            1.0,
+        ) {
             scene.hide_text_behind(rect);
         }
         assert!(scene.texts.is_empty(), "wholly behind it, so wholly gone");
 
         // And a card that is not on screen takes nothing away.
-        assert!(corner_card_rects(&Guide::default(), 1920.0, 1080.0, foot).is_empty());
+        assert!(corner_card_rects(&Guide::default(), 1920.0, 1080.0, foot, 1.0).is_empty());
     }
 
     /// The cards ride between the start screen's line and the guide's own on
@@ -33385,6 +33610,65 @@ mod tests {
         assert!((half - (bar + guide) * 0.5).abs() < 0.01, "half way is half");
         let first = (steps[1] - steps[0]).abs() / (guide - bar).abs();
         assert!(first < 0.02, "it leaves the start screen's line gently: {first}");
+    }
+
+    /// The cards of a long queue leave one after another as the menu opens —
+    /// the top one first, the one by the foot last — and come back the other
+    /// way round as it closes, the one by the foot first. Stairs both ways, on
+    /// the one number the menu's flight is, and the foot card never moves.
+    #[test]
+    fn the_queue_leaves_in_stairs_and_comes_back_up_them_the_other_way() {
+        let count = 4;
+        // Row 0 is the foot and never leaves.
+        for step in 0..=20 {
+            assert_eq!(queue_gone(0, count, step as f32 / 20.0), 0.0);
+        }
+        // Nothing has gone with the menu shut, everything has with it open.
+        for row in 1..count {
+            assert_eq!(queue_gone(row, count, 0.0), 0.0, "row {row} at the start");
+            assert_eq!(queue_gone(row, count, 1.0), 1.0, "row {row} at the end");
+        }
+        // Opening: the higher the card, the earlier it is gone, and a card
+        // never comes back while the menu is still opening.
+        let started = |row: usize| {
+            (0..=100)
+                .find(|i| queue_gone(row, count, *i as f32 / 100.0) > 0.0)
+                .expect("it leaves")
+        };
+        let finished = |row: usize| {
+            (0..=100)
+                .find(|i| queue_gone(row, count, *i as f32 / 100.0) >= 1.0)
+                .expect("it is gone")
+        };
+        for row in 1..count - 1 {
+            assert!(
+                started(row + 1) <= started(row) && started(row) > 0,
+                "row {} should start before row {row}",
+                row + 1
+            );
+            assert!(finished(row + 1) <= finished(row), "and finish before it");
+        }
+        // Not all at once: the first to go has gone before the last has begun
+        // moving, or there would be no steps to see.
+        assert!(finished(count - 1) <= started(1), "the stairs do not overlap into a slab");
+        for row in 1..count {
+            let mut last = 0.0;
+            for i in 0..=100 {
+                let now = queue_gone(row, count, i as f32 / 100.0);
+                assert!(now >= last - 1e-6, "row {row} turned back while opening");
+                last = now;
+            }
+        }
+        // Closing is the same function run backwards, so the order reverses:
+        // by the time the menu is half shut the card by the foot is back and
+        // the top one has not begun to return.
+        assert!(queue_gone(1, count, 0.5) < queue_gone(count - 1, count, 0.5));
+        assert_eq!(queue_gone(1, count, 0.5), 0.0);
+        // And a queue of two has one card to move and moves it for the whole of
+        // the flight.
+        assert_eq!(queue_gone(1, 2, 0.0), 0.0);
+        assert!(queue_gone(1, 2, 0.5) > 0.0 && queue_gone(1, 2, 0.5) < 1.0);
+        assert_eq!(queue_gone(1, 2, 1.0), 1.0);
     }
 
     /// Three columns, the cursor in the middle one, and a search of the whole

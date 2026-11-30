@@ -7744,6 +7744,7 @@ impl Shell {
             if focused {
                 let behind = backdrop_blur;
                 let cards_at = ui::card_foot(width as f32, height as f32, panel.home_linear);
+                let home_flight = panel.home_linear;
                 let mut cards = ui::Scene::default();
                 ui::push_corner_cards(
                     &mut cards,
@@ -7759,8 +7760,15 @@ impl Shell {
                     width as f32,
                     height as f32,
                     cards_at,
+                    home_flight,
                 );
-                for rect in ui::corner_card_rects(&self.guide, width as f32, height as f32, cards_at) {
+                for rect in ui::corner_card_rects(
+                    &self.guide,
+                    width as f32,
+                    height as f32,
+                    cards_at,
+                    home_flight,
+                ) {
                     scene.hide_text_behind(rect);
                 }
                 scene.quads.extend(cards.quads);
