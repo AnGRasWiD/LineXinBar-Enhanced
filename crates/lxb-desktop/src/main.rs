@@ -40234,6 +40234,30 @@ impl Shell {
                 a_download: false,
             });
         };
+        // The package being fetched by the system, before Steam has anything
+        // to say about itself: Flatpak's own download of Steam, or the
+        // distribution's installer. It is the first half of the install the
+        // bootstrap below is the second of, and without it the corner was empty
+        // for as long as that half took and the card came in late.
+        if let Some(state) = self.uninstalling.as_ref() {
+            let (mark, name) = match &state.removing {
+                Removing::InstallSteamPackage { .. } => {
+                    (crate::icons::STEAM, crate::i18n::text("launcher-downloading-and-installing"))
+                }
+                Removing::InstallNativeRetroArch => (
+                    crate::retroarch::mark(),
+                    crate::i18n::text("launcher-downloading-and-installing"),
+                ),
+                _ => ("", ""),
+            };
+            if !mark.is_empty() {
+                let share = match &state.stage {
+                    Stage::Working(run) => run.progress().map(|percent| f32::from(percent) / 100.0),
+                    _ => None,
+                };
+                card(mark, name.to_string(), share);
+            }
+        }
         // Steam installing itself — the stage the row names, and which of the
         // two packages a first start fetches it is on. See
         // [`steam::Steam::setup_card_verb`].
