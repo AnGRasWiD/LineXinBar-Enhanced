@@ -7772,13 +7772,17 @@ impl Shell {
                             ui::frame_radius(item, chip[3], grow * h / 1080.0),
                         )
                     });
-                    let card = guide_highlight.map(|card| {
+                    // Leaving, the window it points at is the miniature itself,
+                    // growing back to full size.
+                    let card_rect = if self.guide.is_menu() { guide_highlight } else { Some(bar_rect) };
+                    let card = card_rect.map(|card| {
                         (
                             ui::grown(card, grow + 2.0, h),
                             ui::CARD_RADIUS * h / 1080.0 + (grow + 2.0) * h / 1080.0,
                         )
                     });
-                    let on_cards = self.guide.pane() == guide::Pane::Windows;
+                    let on_cards =
+                        self.guide.pane() == guide::Pane::Windows || !self.guide.is_menu();
                     let mix = self
                         .guide
                         .animate_ball([if on_cards { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0], dt)[0]
@@ -7792,7 +7796,12 @@ impl Shell {
                         (one, other) => one.or(other),
                     };
                     if let Some((at, radius)) = shown {
-                        scene.quads.push(ui::selection_frame(at, radius, ui::guide_arrival(age), h));
+                        scene.quads.push(ui::selection_frame(
+                                at,
+                                radius,
+                                (ui::guide_arrival(age) * (1.0 - mix) + mix) * smoothstep(panel.home_linear),
+                                h,
+                            ));
                     }
                 }
             }

@@ -1783,6 +1783,8 @@ impl Guide {
         self.closed_at = None;
         self.menu_highlight = crate::menu::Glide::default();
         self.rest_ball();
+        // The outline starts on the window the menu was opened from.
+        self.ball.towards([1.0, 0.0, 0.0, 0.0], 0.0);
         self.pan = None;
     }
 
