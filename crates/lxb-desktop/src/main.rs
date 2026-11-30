@@ -7647,7 +7647,9 @@ impl Shell {
                     // user's hands, and those act on the display holding
                     // control. A second screen showing its own bar is not the
                     // one they would move.
-                    if focused { legend } else { None },
+                    // Handed over to the menu's own row for the whole of the
+                    // flight: the miniature's would be a second, tiny one.
+                    if focused && panel.home_linear <= 0.0 { legend } else { None },
                 )
             };
             // Before anything else is done to it: the arrival is where the

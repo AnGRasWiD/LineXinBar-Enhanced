@@ -5862,6 +5862,11 @@ pub fn build_guide(view: GuideView, width: f32, height: f32) -> Scene {
     if let Some(legend) = view.legend {
         let from = (quads.len(), texts.len());
         let line = guide_legend_line(view.guide, width, height);
+        // Where the display is wide enough the row stands on the very line the
+        // start screen's does, so it takes over from it at full strength and
+        // the two read as one row that never went away; where the column
+        // carries it, it rides in with the column.
+        let legend_ink = if line.room.is_none() { 1.0 } else { slide };
         let hints = guide_hints(legend.pad, legend.options, legend.friends, legend.floating);
         let size = LegendSize {
             glyph: START_HINT_GLYPH * scale,
@@ -5886,8 +5891,8 @@ pub fn build_guide(view: GuideView, width: f32, height: f32) -> Scene {
             // written on, and two weights of it in two corners would read as
             // one of them having been left brighter by accident. Faded with the
             // sidebar, because the whole menu arrives together.
-            theme.text.a(CORNER_INK * slide),
-            theme.text_soft.a(CORNER_INK * slide),
+            theme.text.a(CORNER_INK * legend_ink),
+            theme.text_soft.a(CORNER_INK * legend_ink),
         );
         row = (from.0..quads.len(), from.1..texts.len());
     }
