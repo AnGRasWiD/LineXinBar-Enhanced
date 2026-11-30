@@ -15045,42 +15045,48 @@ pub fn build_legend(
             theme.text_soft.a(CORNER_INK * alpha),
         )
     };
-    let mut taken = vec![false; to.len()];
-    for pair in &from {
-        let twin = to
-            .iter()
-            .enumerate()
-            .find(|(i, other)| !taken[*i] && other.hint.glyph == pair.hint.glyph);
-        match twin {
-            Some((i, other)) => {
-                taken[i] = true;
-                let edge = lerp(pair.edge, other.edge, t);
-                let middle = lerp(pair.middle, other.middle, t);
-                let size = mixed_size(&pair.size, &other.size, t);
-                if pair.hint.label == other.hint.label {
-                    let (g, l) = ink(1.0);
-                    legend_row(&mut quads, &mut texts, std::slice::from_ref(&pair.hint), slots, edge, middle, &size, g, l);
+    let one = |quads: &mut Vec<Quad>,
+               texts: &mut Vec<Text>,
+               hint: &Hint,
+               edge: f32,
+               middle: f32,
+               size: &LegendSize,
+               alpha: f32| {
+        let (g, l) = ink(alpha);
+        legend_row(quads, texts, std::slice::from_ref(hint), slots, edge, middle, size, g, l);
+    };
+    // Paired from the right, which is how both rows are read: the last button
+    // of one is the last button of the other, the one before it the one before.
+    let count = from.len().max(to.len());
+    for i in 0..count {
+        match (from.get(i), to.get(i)) {
+            (Some(a), Some(b)) => {
+                let edge = lerp(a.edge, b.edge, t);
+                let middle = lerp(a.middle, b.middle, t);
+                let size = mixed_size(&a.size, &b.size, t);
+                if a.hint.glyph == b.hint.glyph {
+                    // The button stays where it is going; only the word changes.
+                    let button = Hint { label: "", glyph: a.hint.glyph };
+                    one(&mut quads, &mut texts, &button, edge, middle, &size, 1.0);
+                    if a.hint.label == b.hint.label {
+                        let word = Hint { label: a.hint.label, glyph: "" };
+                        one(&mut quads, &mut texts, &word, edge, middle, &size, 1.0);
+                    } else {
+                        let before = Hint { label: a.hint.label, glyph: "" };
+                        let after = Hint { label: b.hint.label, glyph: "" };
+                        one(&mut quads, &mut texts, &before, edge, middle, &size, 1.0 - t);
+                        one(&mut quads, &mut texts, &after, edge, middle, &size, t);
+                    }
                 } else {
-                    // The button stays; the word under it changes.
-                    let (g, l) = ink(1.0 - t);
-                    legend_row(&mut quads, &mut texts, std::slice::from_ref(&pair.hint), slots, edge, middle, &size, g, l);
-                    let (g, l) = ink(t);
-                    let word_only = Hint { label: other.hint.label, glyph: "" };
-                    legend_row(&mut quads, &mut texts, std::slice::from_ref(&word_only), slots, edge, middle, &size, g, l);
+                    // One button becoming another, travelling as it does so.
+                    one(&mut quads, &mut texts, &a.hint, edge, middle, &size, 1.0 - t);
+                    one(&mut quads, &mut texts, &b.hint, edge, middle, &size, t);
                 }
             }
-            None => {
-                let (g, l) = ink(1.0 - t);
-                legend_row(&mut quads, &mut texts, std::slice::from_ref(&pair.hint), slots, pair.edge, pair.middle, &pair.size, g, l);
-            }
+            (Some(a), None) => one(&mut quads, &mut texts, &a.hint, a.edge, a.middle, &a.size, 1.0 - t),
+            (None, Some(b)) => one(&mut quads, &mut texts, &b.hint, b.edge, b.middle, &b.size, t),
+            (None, None) => {}
         }
-    }
-    for (i, pair) in to.iter().enumerate() {
-        if taken[i] {
-            continue;
-        }
-        let (g, l) = ink(t);
-        legend_row(&mut quads, &mut texts, std::slice::from_ref(&pair.hint), slots, pair.edge, pair.middle, &pair.size, g, l);
     }
     Scene { quads, texts }
 }
