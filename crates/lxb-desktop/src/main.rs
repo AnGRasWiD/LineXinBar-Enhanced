@@ -7616,6 +7616,16 @@ impl Shell {
                         // display, and both corners are underneath it. See
                         // [`ui::Corner::aside`].
                         aside: if focused { friends_open } else { 0.0 },
+                        // From the first frame of the flight to the last, the
+                        // start screen is on its way to being a miniature in a
+                        // frame, and its clock would be a second, tiny one
+                        // beside the one drawn over it at full size. The corner
+                        // is the menu's for that whole time. At either end the
+                        // start screen is full size, so the two stand on the
+                        // same place and the swap between them cannot be seen.
+                        clock: if panel.home_linear > 0.0 { None } else { corner.clock },
+                        signal: if panel.home_linear > 0.0 { None } else { corner.signal },
+                        battery: if panel.home_linear > 0.0 { None } else { corner.battery },
                         ..corner
                     },
                     time,
@@ -7740,6 +7750,31 @@ impl Shell {
                 );
                 scene.quads.extend(guide.quads);
                 scene.texts.extend(guide.texts);
+            }
+
+            // The corner stays where it is while the menu is up, and while it
+            // is coming and going: the time, the wireless fan and the battery
+            // are as easy to read in the menu as on the start screen. Drawn at
+            // full size over the menu for the whole of the flight, in the place
+            // the start screen draws them when it is full size, so the swap
+            // between the two is not seen; and not faded, because at the first
+            // and the last frame the two are the same picture.
+            if panel.home_linear > 0.0 {
+                let marks = ui::build_corner(
+                    ui::Corner {
+                        aside: if focused { friends_open } else { 0.0 },
+                        ..corner
+                    },
+                    width as f32,
+                    height as f32,
+                    &Slots {
+                        gpu,
+                        art,
+                        avatars,
+                        drained,
+                    },
+                );
+                scene.quads.extend(marks.quads);
             }
 
             // What is being installed, in the corner — drawn once, over the

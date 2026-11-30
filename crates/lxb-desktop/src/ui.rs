@@ -2351,6 +2351,173 @@ pub enum Typing<'a> {
     Name(&'a str),
 }
 
+/// The corner's own marks — the battery, the time and the wireless fan — built
+/// from the right edge leftwards.
+///
+/// One function so that the start screen and the guide draw the very same
+/// thing: the start screen is a miniature in a frame while the menu is up, and
+/// what is in its corner shrinks with it, so the menu draws the corner again at
+/// its own size on top. See [`build_corner`].
+fn push_corner_marks(
+    quads: &mut Vec<Quad>,
+    corner: &Corner<'_>,
+    width: f32,
+    scale: f32,
+    ink: [f32; 4],
+    clock_top: f32,
+    clock_size: f32,
+    mark: f32,
+    mark_middle: f32,
+    slots: &impl SlotLookup,
+) {
+    // What is left in the battery, on the far side of the time from the
+    // wireless fan.
+    //
+    // Outside the clock rather than between the two marks, and that is the one
+    // thing about this corner that is not laid out by taste. The cluster is
+    // built from the right edge leftwards, so whatever stands nearest that edge
+    // is what the eye finds first — and a machine running on a battery is the
+    // one thing here that can end the session. The time keeps the middle it has
+    // always had; the two marks stand either side of it, each on the side of
+    // the thing it is about.
+    //
+    // Nothing at all on a machine with no battery: not an outline, not a
+    // greyed-out one. See [`Corner::battery`].
+    let mut clock_right = width - CORNER_INSET * scale;
+    if let Some(charge) = corner.battery {
+        let name = battery_glyph(charge);
+        if let Some(slot) = slots.glyph(name) {
+            let cell = BATTERY_MARK * scale;
+            // And right of it, for somebody who asked to be told the number
+            // rather than shown the level, the charge in figures — the way a
+            // phone writes it, which is the way most people have learnt to
+            // read a battery.
+            //
+            // On the clock's own line and at the clock's own size, which is
+            // what puts the figures level with the mark beside them: the mark's
+            // cell is a quarter larger than the fan's exactly so that its shell
+            // comes out as tall as the digits on this line — see
+            // [`BATTERY_MARK`]. And outermost, against the inset the whole
+            // cluster is built from, so the mark and the time step left by
+            // however wide the charge came out. That changes twice in a whole
+            // discharge, at 99 and at 9, and only by a figure: the digits are
+            // tabular.
+            if corner.percent {
+                let (written, length) = charge_figures(charge.percent);
+                let figures = corner_run(
+                    quads,
+                    written[..length].iter().copied(),
+                    [clock_right, clock_top, clock_size],
+                    ink,
+                    slots,
+                );
+                // A run whose letters are not all in the atlas yet draws
+                // nothing, and then the mark keeps the edge rather than
+                // standing off it beside an empty space.
+                if figures > 0.0 {
+                    clock_right -= figures + CHARGE_GAP * scale - BATTERY_MARK_TAIL * cell;
+                }
+            }
+            quads.push(shaded(
+                Quad {
+                    x: clock_right - cell,
+                    y: mark_middle - cell * 0.5,
+                    w: cell,
+                    h: cell,
+                    slot,
+                    color: ink,
+                    ..Quad::default()
+                },
+                Some(name),
+            ));
+            clock_right -= cell + CORNER_MARK_GAP * scale;
+        }
+    }
+
+    let clock_ink = match corner.clock {
+        Some(clock) => corner_run(
+            quads,
+            clock.chars(),
+            [clock_right, clock_top, clock_size],
+            ink,
+            slots,
+        ),
+        None => 0.0,
+    };
+
+    // And beside it, what the machine is on the air through — three arcs of it,
+    // two, or one. Left of the time, which is where it has always been: the
+    // time is what the corner is *for*, and a mark on each side of it leaves it
+    // the middle of the cluster rather than pushing it about.
+    //
+    // On a machine with a battery it is no longer the outermost thing here, and
+    // the clock is no longer against the display's own edge. That is the one
+    // place either of them gives way, and it gives way to the only thing in
+    // this corner that can end the session.
+    //
+    // In the clock's own colour rather than the white a mark on a lit tile is
+    // drawn in, because this mark is not on a tile: the corner is writing on the
+    // wallpaper, and a fan that came out white beside letters that are lavender
+    // would read as two different things put in the same place. What that colour
+    // *is* moves with the accent — every palette has its own cast of it, see
+    // [`crate::theme`] — so the corner follows the shell.
+    if let Some(signal) = corner.signal {
+        let name = signal_glyph(signal);
+        if let Some(slot) = slots.glyph(name) {
+            quads.push(shaded(
+                Quad {
+                    x: clock_right - clock_ink - CORNER_MARK_GAP * scale - mark,
+                    y: mark_middle - mark * 0.5,
+                    w: mark,
+                    h: mark,
+                    slot,
+                    color: ink,
+                    ..Quad::default()
+                },
+                Some(name),
+            ));
+        }
+    }
+
+}
+
+/// Just the corner — the battery, the time and the wireless fan — as a scene of
+/// its own, at the display's full size.
+///
+/// For the guide, which puts the start screen in a frame and so shrinks the
+/// corner along with it: the clock and the marks stand where they always stand
+/// and are drawn over the menu in full, so they are as easy to read there as on
+/// the start screen.
+pub fn build_corner(
+    corner: Corner<'_>,
+    width: f32,
+    height: f32,
+    slots: &impl SlotLookup,
+) -> Scene {
+    let theme = theme();
+    let scale = (height / REFERENCE_HEIGHT).clamp(0.6, 2.5);
+    let ink = theme
+        .text_soft
+        .a(CORNER_INK * (1.0 - corner.aside.clamp(0.0, 1.0)));
+    let mut quads = Vec::new();
+    push_corner_marks(
+        &mut quads,
+        &corner,
+        width,
+        scale,
+        ink,
+        CORNER_TOP * scale,
+        CORNER_CLOCK * scale,
+        CORNER_MARK * scale,
+        corner_line(scale),
+        slots,
+    );
+    Scene {
+        quads,
+        texts: Vec::new(),
+    }
+}
+
 /// Lay out one display's bar.
 ///
 /// `focused` is whether this is the display the controller and keyboard are
@@ -2404,114 +2571,7 @@ pub fn build(
     // [`MARK_LINE`].
     let mark_middle = corner_line(scale);
 
-    // What is left in the battery, on the far side of the time from the
-    // wireless fan.
-    //
-    // Outside the clock rather than between the two marks, and that is the one
-    // thing about this corner that is not laid out by taste. The cluster is
-    // built from the right edge leftwards, so whatever stands nearest that edge
-    // is what the eye finds first — and a machine running on a battery is the
-    // one thing here that can end the session. The time keeps the middle it has
-    // always had; the two marks stand either side of it, each on the side of
-    // the thing it is about.
-    //
-    // Nothing at all on a machine with no battery: not an outline, not a
-    // greyed-out one. See [`Corner::battery`].
-    let mut clock_right = width - CORNER_INSET * scale;
-    if let Some(charge) = corner.battery {
-        let name = battery_glyph(charge);
-        if let Some(slot) = slots.glyph(name) {
-            let cell = BATTERY_MARK * scale;
-            // And right of it, for somebody who asked to be told the number
-            // rather than shown the level, the charge in figures — the way a
-            // phone writes it, which is the way most people have learnt to
-            // read a battery.
-            //
-            // On the clock's own line and at the clock's own size, which is
-            // what puts the figures level with the mark beside them: the mark's
-            // cell is a quarter larger than the fan's exactly so that its shell
-            // comes out as tall as the digits on this line — see
-            // [`BATTERY_MARK`]. And outermost, against the inset the whole
-            // cluster is built from, so the mark and the time step left by
-            // however wide the charge came out. That changes twice in a whole
-            // discharge, at 99 and at 9, and only by a figure: the digits are
-            // tabular.
-            if corner.percent {
-                let (written, length) = charge_figures(charge.percent);
-                let figures = corner_run(
-                    &mut quads,
-                    written[..length].iter().copied(),
-                    [clock_right, clock_top, clock_size],
-                    ink,
-                    slots,
-                );
-                // A run whose letters are not all in the atlas yet draws
-                // nothing, and then the mark keeps the edge rather than
-                // standing off it beside an empty space.
-                if figures > 0.0 {
-                    clock_right -= figures + CHARGE_GAP * scale - BATTERY_MARK_TAIL * cell;
-                }
-            }
-            quads.push(shaded(
-                Quad {
-                    x: clock_right - cell,
-                    y: mark_middle - cell * 0.5,
-                    w: cell,
-                    h: cell,
-                    slot,
-                    color: ink,
-                    ..Quad::default()
-                },
-                Some(name),
-            ));
-            clock_right -= cell + CORNER_MARK_GAP * scale;
-        }
-    }
-
-    let clock_ink = match corner.clock {
-        Some(clock) => corner_run(
-            &mut quads,
-            clock.chars(),
-            [clock_right, clock_top, clock_size],
-            ink,
-            slots,
-        ),
-        None => 0.0,
-    };
-
-    // And beside it, what the machine is on the air through — three arcs of it,
-    // two, or one. Left of the time, which is where it has always been: the
-    // time is what the corner is *for*, and a mark on each side of it leaves it
-    // the middle of the cluster rather than pushing it about.
-    //
-    // On a machine with a battery it is no longer the outermost thing here, and
-    // the clock is no longer against the display's own edge. That is the one
-    // place either of them gives way, and it gives way to the only thing in
-    // this corner that can end the session.
-    //
-    // In the clock's own colour rather than the white a mark on a lit tile is
-    // drawn in, because this mark is not on a tile: the corner is writing on the
-    // wallpaper, and a fan that came out white beside letters that are lavender
-    // would read as two different things put in the same place. What that colour
-    // *is* moves with the accent — every palette has its own cast of it, see
-    // [`crate::theme`] — so the corner follows the shell.
-    if let Some(signal) = corner.signal {
-        let name = signal_glyph(signal);
-        if let Some(slot) = slots.glyph(name) {
-            quads.push(shaded(
-                Quad {
-                    x: clock_right - clock_ink - CORNER_MARK_GAP * scale - mark,
-                    y: mark_middle - mark * 0.5,
-                    w: mark,
-                    h: mark,
-                    slot,
-                    color: ink,
-                    ..Quad::default()
-                },
-                Some(name),
-            ));
-        }
-    }
+    push_corner_marks(&mut quads, &corner, width, scale, ink, clock_top, clock_size, mark, mark_middle, slots);
 
     // **What the buttons do**, in the corner opposite the clock.
     //
