@@ -14633,6 +14633,9 @@ const TOAST_ICON: f32 = 0.46;
 /// one was rewritten to stop being. A ring costs the letters' own outline and
 /// nothing else.
 const TOAST_HALO: f32 = 1.0;
+/// The outline round the words on a download card: lighter than a bubble's,
+/// because the card is a glass slab the words already read on.
+const CARD_TEXT_HALO: f32 = 0.35;
 
 /// The same for the line under it, and stronger — the one number here that is
 /// not the same for both lines.
@@ -15790,7 +15793,7 @@ fn push_corner_card(
         // A bubble's ring, for a bubble's reason: this card stands wherever the
         // corner of the guide happens to be, which is over a live window as
         // often as not.
-        halo: TOAST_HALO * alpha,
+        halo: CARD_TEXT_HALO * alpha,
         lines: 1,
         cut: Cut::Tail,
         mono: false,
@@ -15827,7 +15830,7 @@ fn push_corner_card(
             max_width: reading_w,
             align: TextAlign::Right,
             clip: None,
-            halo: TOAST_HALO * alpha,
+            halo: CARD_TEXT_HALO * alpha,
             lines: 1,
             cut: Cut::Tail,
             mono: false,
