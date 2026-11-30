@@ -1160,6 +1160,7 @@ integration-open-downloads-in-steam = Steam में डाउनलोड ख�
 integration-open-steam-client = Steam खोलें (क्लाइंट)
 integration-not-installed = इंस्टॉल नहीं
 integration-waiting-to-download = डाउनलोड की प्रतीक्षा में
+integration-installing = इंस्टॉल हो रहा है
 integration-downloading = डाउनलोड हो रहा है
 integration-checking-files = फ़ाइलें जाँची जा रही हैं
 integration-download-paused = डाउनलोड रुका हुआ

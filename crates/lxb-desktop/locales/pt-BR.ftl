@@ -1160,6 +1160,7 @@ integration-open-downloads-in-steam = Abrir Downloads no Steam
 integration-open-steam-client = Abrir o Steam (Cliente)
 integration-not-installed = Não instalado
 integration-waiting-to-download = Esperando para baixar
+integration-installing = Instalando
 integration-downloading = Baixando
 integration-checking-files = Verificando os arquivos
 integration-download-paused = Download pausado

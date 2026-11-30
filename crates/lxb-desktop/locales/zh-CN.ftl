@@ -1130,6 +1130,7 @@ integration-open-downloads-in-steam = 在 Steam 中打开下载
 integration-open-steam-client = 打开 Steam（客户端）
 integration-not-installed = 未安装
 integration-waiting-to-download = 等待下载
+integration-installing = 正在安装
 integration-downloading = 正在下载
 integration-checking-files = 正在检查文件
 integration-download-paused = 下载已暂停

@@ -2378,6 +2378,14 @@ pub fn build(
     typing: Typing<'_>,
     marks: Option<&crate::marks::Marks>,
     legend: Option<Legend>,
+    // The installs coming down and the machine's own work, for the corner of
+    // this screen — `None` while the guide is over it, because the guide draws
+    // the same cards itself and this screen is a miniature of itself behind
+    // it. See [`push_corner_cards`].
+    queue: Option<&Guide>,
+    // How softly the wallpaper behind the cards is drawn — the same number the
+    // guide is given, so a card looks the same on either screen.
+    queue_behind: f32,
 ) -> Scene {
     let mut quads = Vec::new();
     let mut texts = Vec::new();
@@ -3781,7 +3789,25 @@ pub fn build(
         }
     }
 
-    Scene { quads, texts }
+    let mut scene = Scene { quads, texts };
+    // What is being installed, in the corner this screen keeps for it: the same
+    // cards the guide draws while it is over this screen, so a download is
+    // watched from the start screen as well as from the menu. Drawn last, over
+    // the rows and the legend, and it takes the words under it away as the
+    // guide's copies do.
+    if let Some(guide) = queue {
+        push_corner_cards(
+            &mut scene,
+            guide,
+            slots,
+            queue_behind,
+            time,
+            width,
+            height,
+            bar_card_foot(height),
+        );
+    }
+    scene
 }
 
 /// How far apart one column of a path stands from the next, on a display this
@@ -5837,8 +5863,16 @@ pub fn build_guide(view: GuideView, width: f32, height: f32) -> Scene {
     // machine is doing to itself on top of it. After the cards, because they
     // are drawn over one; before the power dialog, because that is drawn over
     // everything.
-    push_download_card(&mut scene, &view, width, height, scale);
-    push_working_card(&mut scene, &view, width, height, scale);
+    push_corner_cards(
+        &mut scene,
+        view.guide,
+        view.slots,
+        view.behind,
+        view.time,
+        width,
+        height,
+        corner_foot(width, height),
+    );
     // Drawn on the eased position, not on whether it is open: a dismissed
     // dialog still has to fall back into the button it came out of.
     if view.power > 0.0 {
@@ -14813,29 +14847,15 @@ pub fn toast_height(lines: u8) -> f32 {
     TOAST_HEIGHT + (lines.clamp(1, TOAST_BODY_LINES) - 1) as f32 * TOAST_BODY_LEADING
 }
 
-/// Where the download card stands, and how far it has come in.
+/// Where a card in the corner of the open menu stands, and how far it has come
+/// in.
 ///
-/// The corner it is pinned to, which is row nought of the stack described in
-/// [`guide_card_rect`]: the download was the first card drawn here and it
-/// keeps the corner, whatever stands on top of it.
-///
-/// `open` is the guide's own linear position for it — see
-/// [`crate::guide::Guide::animate_download`] — and the card rides in from off
-/// the right edge on the same flight a bubble arrives on, so it is never seen
-/// cut in half by the edge it came through. One function for both directions:
-/// a download that finishes while its card is still arriving retraces the way
-/// it came from wherever it had got to.
-///
-/// The rectangle is where the card *is*, not where it will end up. That matters
-/// to the caller cutting text out from under it — unlike the panels that grow
-/// in place, this one is only ever over what it is actually standing on, so the
-/// cut is a cut rather than a fade. See [`Scene::dim_text_behind`], which is
-/// what those panels need instead.
-pub fn guide_download_rect(width: f32, height: f32, open: f32) -> ([f32; 4], f32) {
-    guide_card_rect(width, height, open, 0.0)
-}
-
-/// The same, on any row of the corner.
+/// `open` is the guide's own linear position for the card — see
+/// [`crate::guide::Guide::animate_download`] — and it rides in from off the
+/// right edge on the same flight a bubble arrives on, so it is never seen cut in
+/// half by the edge it came through. One function for both directions: an
+/// install that finishes while its card is still arriving retraces the way it
+/// came from wherever it had got to.
 ///
 /// `row` is how many cards stand between this one and the foot of the display,
 /// and it is a fraction rather than a count because it moves: the card about
@@ -14845,6 +14865,21 @@ pub fn guide_download_rect(width: f32, height: f32, open: f32) -> ([f32; 4], f32
 /// the corner on the bubbles' own gap, because two pieces of the same
 /// furniture in one corner may not be spaced two different ways.
 pub fn guide_card_rect(width: f32, height: f32, open: f32, row: f32) -> ([f32; 4], f32) {
+    guide_card_rect_at(width, height, open, row, corner_foot(width, height))
+}
+
+/// The same, on a foot the caller chooses.
+///
+/// The guide's cards stand above its power button; the start screen's stand
+/// above its legend, which is lower — see [`bar_card_foot`]. Everything else
+/// about the two is one card, so this is the one function both go through.
+pub fn guide_card_rect_at(
+    width: f32,
+    height: f32,
+    open: f32,
+    row: f32,
+    foot: f32,
+) -> ([f32; 4], f32) {
     let scale = guide_scale(height);
     let inset = ARRIVING_INSET * scale;
     // As wide as somebody else's words ask for, and never wider than the
@@ -14858,7 +14893,7 @@ pub fn guide_card_rect(width: f32, height: f32, open: f32, row: f32) -> ([f32; 4
     (
         [
             width - inset - card_w + offset,
-            corner_foot(width, height) - card_h - (card_h + TOAST_GAP * scale) * row.max(0.0),
+            foot - card_h - (card_h + TOAST_GAP * scale) * row.max(0.0),
             card_w,
             card_h,
         ],
@@ -14883,6 +14918,18 @@ fn corner_foot(width: f32, height: f32) -> f32 {
     } else {
         height - ARRIVING_INSET * scale
     }
+}
+
+/// The line the cards stand on over the start screen.
+///
+/// Clear of the legend at the foot of it, which the guide's own line is not:
+/// the guide's cards stand above its power button, and on the start screen the
+/// legend is what is in that corner — see [`corner_foot`]. A card over the
+/// legend would be a card nobody could read the buttons under.
+fn bar_card_foot(height: f32) -> f32 {
+    let scale = guide_scale(height);
+    let legend_top = height - corner_line(scale) - START_HINT_GLYPH * scale * 0.5;
+    legend_top - GUIDE_MARGIN * scale
 }
 
 /// How much of the corner the cards have taken, against 1080p, and how far in
@@ -14992,61 +15039,106 @@ pub fn hide_text_under_guide_cards(scene: &mut Scene, guide: &Guide, width: f32,
     }
 }
 
-/// The card in the corner of the open menu that says what is coming down.
+/// The cards in the corner of the open menu that say what is being installed.
 ///
 /// Notification-shaped rather than menu-shaped, and that is the whole of what
-/// it is: it takes no selection, answers no press, and has nothing on it to
-/// aim at. What a person does about a download is on the game's own row and in
-/// its menu; this is the corner of the screen saying that something is
-/// happening while they are somewhere else in the menu doing something else.
+/// they are: they take no selection, answer no press, and have nothing on them
+/// to aim at. What a person does about an install is on the game's own row and
+/// in its menu, or in the launcher's own panel; this is the corner of the screen
+/// saying that something is happening while they are somewhere else in the menu
+/// doing something else.
 ///
-/// Drawn last, over the window cards, because it is the only thing in the guide
-/// that is allowed to stand on one — see the concept it was drawn from. On a
-/// display with room for the column and the cards side by side it never
-/// reaches the sidebar: the panel is [`ARRIVING_WIDTH`] against a display,
-/// pinned to the far corner, and the column is on the other side. On one
-/// without, it is as wide as the display allows and stands above the column's
-/// last line — see [`corner_foot`].
-fn push_download_card(scene: &mut Scene, view: &GuideView, width: f32, height: f32, scale: f32) {
-    let open = view.guide.download().clamp(0.0, 1.0);
-    let Some(coming) = view.guide.downloading().filter(|_| open > 0.0) else {
-        return;
-    };
-    let (rect, alpha) = guide_download_rect(width, height, open);
-    if alpha <= 0.0 {
+/// One card per install, stacked up from the corner on the bubbles' own gap, so
+/// a game coming down and a launcher being set up are two things said rather
+/// than one — see [`crate::guide::Guide::installs`].
+///
+/// Drawn last, over the window cards, because they are the only thing in the
+/// guide allowed to stand on one — see the concept they were drawn from. On a
+/// display with room for the column and the cards side by side they never
+/// reach the sidebar: the panel is [`ARRIVING_WIDTH`] against a display, pinned
+/// to the far corner, and the column is on the other side. On one without, they
+/// are as wide as the display allows and stand above the column's last line —
+/// see [`corner_foot`].
+fn push_download_card(
+    scene: &mut Scene,
+    guide: &Guide,
+    slots: &dyn SlotLookup,
+    behind: f32,
+    time: f32,
+    width: f32,
+    height: f32,
+    foot: f32,
+    scale: f32,
+) {
+    let open = guide.download().clamp(0.0, 1.0);
+    let installs = guide.installs();
+    if open <= 0.0 || installs.is_empty() {
         return;
     }
-    let (picture, glyph) = match &coming.whose {
-        crate::steam::Whose::Steam(app_id) => (
-            view.slots
-                .game_icon(*app_id)
-                .or_else(|| view.slots.cover(*app_id)),
-            icons::STEAM,
-        ),
-        crate::steam::Whose::Epic { cover, .. } => (
-            cover.as_deref().and_then(|path| view.slots.thumbnail(path)),
-            crate::heroic::mark(),
-        ),
-    };
-    let picture = picture.filter(|thumb| thumb.aspect.is_finite() && thumb.aspect > 0.0);
-    push_corner_card(
-        scene,
-        CornerCard {
-            rect,
-            alpha,
-            behind: view.behind,
-            picture,
-            // The store's mark behind the game's own picture: a card with an
-            // empty square where a picture should be reads as a card that
-            // failed rather than as one whose picture has not landed yet.
-            glyph,
-            said: coming.said(),
-            share: coming.share,
-            stuck: coming.stuck,
-        },
-        view.slots,
-        scale,
-    );
+    // Every install gets its own card, stacked up from the corner on the
+    // bubbles' own gap: a launcher being set up and two games coming down are
+    // three things happening, and one card would be silent about two of them.
+    let phase = 0.5 + 0.5 * (time * std::f32::consts::TAU / PULSE_PERIOD).sin();
+    for (row, coming) in installs.iter().enumerate() {
+        let (rect, alpha) = guide_card_rect_at(width, height, open, row as f32, foot);
+        if alpha <= 0.0 {
+            continue;
+        }
+        let (picture, glyph) = match &coming.whose {
+            crate::steam::Whose::Steam(app_id) => (
+                slots.game_icon(*app_id).or_else(|| slots.cover(*app_id)),
+                icons::STEAM,
+            ),
+            crate::steam::Whose::Epic { cover, .. } => (
+                cover.as_deref().and_then(|path| slots.thumbnail(path)),
+                crate::heroic::mark(),
+            ),
+            // A launcher has no picture to look up: its own mark stands where a
+            // game's would.
+            crate::steam::Whose::Launcher { mark } => (None, *mark),
+        };
+        let picture = picture.filter(|thumb| thumb.aspect.is_finite() && thumb.aspect > 0.0);
+        push_corner_card(
+            scene,
+            CornerCard {
+                rect,
+                alpha,
+                behind,
+                picture,
+                // The store's mark behind the game's own picture: a card with an
+                // empty square where a picture should be reads as a card that
+                // failed rather than as one whose picture has not landed yet.
+                glyph,
+                said: coming.said(),
+                share: coming.share,
+                stuck: coming.stuck,
+            },
+            slots,
+            scale,
+            phase,
+        );
+    }
+}
+
+/// Draw both corner cards — the installs coming down and the machine's own
+/// work — for whichever scene is showing them.
+///
+/// The start screen draws them while it has the display, and the guide draws
+/// them while it is over it, so both callers hand over the same [`Guide`] and
+/// the same corner.
+pub fn push_corner_cards(
+    scene: &mut Scene,
+    guide: &Guide,
+    slots: &dyn SlotLookup,
+    behind: f32,
+    time: f32,
+    width: f32,
+    height: f32,
+    foot: f32,
+) {
+    let scale = guide_scale(height);
+    push_download_card(scene, guide, slots, behind, time, width, height, foot, scale);
+    push_working_card(scene, guide, slots, behind, time, width, height, foot, scale);
 }
 
 /// The card beside it that says what the machine is doing to itself: an update
@@ -15064,12 +15156,22 @@ fn push_download_card(scene: &mut Scene, view: &GuideView, width: f32, height: f
 /// coming down and a machine updating itself are two things happening, and a
 /// corner that showed one of them would be silent about the other at exactly
 /// the moment somebody opened the menu to look.
-fn push_working_card(scene: &mut Scene, view: &GuideView, width: f32, height: f32, scale: f32) {
-    let open = view.guide.working_at().clamp(0.0, 1.0);
-    let Some(working) = view.guide.working().filter(|_| open > 0.0) else {
+fn push_working_card(
+    scene: &mut Scene,
+    guide: &Guide,
+    slots: &dyn SlotLookup,
+    behind: f32,
+    time: f32,
+    width: f32,
+    height: f32,
+    foot: f32,
+    scale: f32,
+) {
+    let open = guide.working_at().clamp(0.0, 1.0);
+    let Some(working) = guide.working().filter(|_| open > 0.0) else {
         return;
     };
-    let (rect, alpha) = guide_card_rect(width, height, open, view.guide.working_row());
+    let (rect, alpha) = guide_card_rect_at(width, height, open, guide.working_row(), foot);
     if alpha <= 0.0 {
         return;
     }
@@ -15078,7 +15180,7 @@ fn push_working_card(scene: &mut Scene, view: &GuideView, width: f32, height: f3
         CornerCard {
             rect,
             alpha,
-            behind: view.behind,
+            behind,
             picture: None,
             glyph: icons::SETTING_UPDATES,
             said: working.said.clone(),
@@ -15087,8 +15189,9 @@ fn push_working_card(scene: &mut Scene, view: &GuideView, width: f32, height: f3
             // is still running, and the panel behind this says so in words.
             stuck: false,
         },
-        view.slots,
+        slots,
         scale,
+        0.5 + 0.5 * (time * std::f32::consts::TAU / PULSE_PERIOD).sin(),
     );
 }
 
@@ -15113,7 +15216,13 @@ struct CornerCard {
 /// line of writing, a groove and a reading, on the guide's own glass. Two
 /// copies of this would be two cards that drifted apart the first time either
 /// was touched.
-fn push_corner_card(scene: &mut Scene, card: CornerCard, slots: &dyn SlotLookup, scale: f32) {
+fn push_corner_card(
+    scene: &mut Scene,
+    card: CornerCard,
+    slots: &dyn SlotLookup,
+    scale: f32,
+    phase: f32,
+) {
     let CornerCard {
         rect,
         alpha,
@@ -15192,19 +15301,20 @@ fn push_corner_card(scene: &mut Scene, card: CornerCard, slots: &dyn SlotLookup,
     let reading_w = ARRIVING_READING * scale;
     let groove_w = (text_w - reading_w - ARRIVING_GAP * scale).max(0.0);
     let line = rect[1] + rect[3] * TOAST_BODY_LINE;
-    scene.quads.extend(row_progress(
-        [text_x, line, groove_w, 0.0],
-        Arriving {
-            // Nothing yet is an empty groove and no number: the groove says
-            // there is a download, and the fill says how far — so a card with
-            // nothing in it is the honest picture of a client that has not said
-            // anything yet, and nought per cent is not a reading.
-            share: share.unwrap_or(0.0),
-            stuck,
-        },
-        scale,
-        alpha,
-    ));
+    // Always a bar. The fill says how far where the client has said how far,
+    // and a marker running from one end of the groove to the other says the
+    // same thing where it has not — see [`indeterminate_progress`]. Nothing
+    // known is a running bar rather than an empty one, because nought per cent
+    // is not a reading and a still groove reads as a download that has died.
+    scene.quads.extend(match share {
+        Some(share) => row_progress(
+            [text_x, line, groove_w, 0.0],
+            Arriving { share, stuck },
+            scale,
+            alpha,
+        ),
+        None => indeterminate_progress([text_x, line, groove_w, 0.0], scale, alpha, phase),
+    });
     if let Some(share) = share {
         let reading_size = 20.0 * scale;
         scene.texts.push(Text {
@@ -16777,6 +16887,30 @@ mod tests {
     use crate::menu::Title;
     use crate::model::Action;
     use std::path::{Path, PathBuf};
+
+    /// The start screen as these tests draw it.
+    ///
+    /// None of them is about the corner cards, so they are asked for with none:
+    /// no installs and no bent wallpaper behind them. See [`super::build`],
+    /// whose two last arguments this fills in.
+    fn build(
+        lattice: &Lattice,
+        cursor: &Cursor,
+        width: f32,
+        height: f32,
+        focused: bool,
+        corner: Corner<'_>,
+        time: f32,
+        slots: &impl SlotLookup,
+        typing: Typing<'_>,
+        marks: Option<&crate::marks::Marks>,
+        legend: Option<Legend>,
+    ) -> Scene {
+        super::build(
+            lattice, cursor, width, height, focused, corner, time, slots, typing, marks, legend,
+            None, 0.0,
+        )
+    }
 
     /// A key that is holding the board down says so wherever the cursor is.
     ///
@@ -25012,14 +25146,14 @@ mod tests {
         };
         let settled = line(&guide_scene_legend(&guide, &cards, legend));
 
-        guide.set_downloading(Some(crate::steam::Coming {
+        guide.set_installs(vec![crate::steam::Coming {
             whose: crate::steam::Whose::Steam(4711),
             name: "Among Us".to_string(),
             verb: "Downloading",
             share: Some(0.33),
             stuck: false,
             a_download: true,
-        }));
+        }]);
         // All the way in, which is where the card is when it is standing still.
         for _ in 0..240 {
             guide.animate_download(1.0 / 60.0);
@@ -25033,7 +25167,7 @@ mod tests {
         // Clear of the card by the guide's own air, rather than merely somewhere
         // above it: the two are in one corner and have to read as two things.
         let scale = guide_scale(height);
-        let (rect, _) = guide_download_rect(width, height, guide.download());
+        let (rect, _) = guide_card_rect(width, height, guide.download(), 0.0);
         let glyph = START_HINT_GLYPH * scale;
         assert!(
             lifted + glyph * 0.5 <= rect[1] - GUIDE_MARGIN * scale + 0.01,
@@ -25067,14 +25201,14 @@ mod tests {
         };
         let settled = line(&guide);
 
-        guide.set_downloading(Some(crate::steam::Coming {
+        guide.set_installs(vec![crate::steam::Coming {
             whose: crate::steam::Whose::Steam(4711),
             name: "Among Us".to_string(),
             verb: "Downloading",
             share: Some(0.33),
             stuck: false,
             a_download: true,
-        }));
+        }]);
         guide.set_working(Some(crate::guide::Working {
             said: "Updating System".into(),
             share: Some(0.4),
@@ -25087,14 +25221,14 @@ mod tests {
             let mut alone = Guide::default();
             alone.open();
             alone.backdate_open(1.0);
-            alone.set_downloading(Some(crate::steam::Coming {
+            alone.set_installs(vec![crate::steam::Coming {
                 whose: crate::steam::Whose::Steam(4711),
                 name: "Among Us".to_string(),
                 verb: "Downloading",
                 share: Some(0.33),
                 stuck: false,
                 a_download: true,
-            }));
+            }]);
             for _ in 0..240 {
                 alone.animate_download(1.0 / 60.0);
             }
@@ -32796,14 +32930,14 @@ mod tests {
         let mut guide = Guide::default();
         guide.open();
         guide.backdate_open(2.0);
-        guide.set_downloading(Some(crate::steam::Coming {
+        guide.set_installs(vec![crate::steam::Coming {
             whose: crate::steam::Whose::Steam(945360),
             name: "Among Us".to_string(),
             verb: "Downloading",
             share,
             stuck,
             a_download: true,
-        }));
+        }]);
         while guide.animate_download(0.05) < 1.0 {}
         guide
     }
@@ -32818,7 +32952,7 @@ mod tests {
     #[test]
     fn the_download_card_stands_in_the_far_corner_from_the_column() {
         for (width, height) in [(1920.0, 1080.0), (1280.0, 800.0), (3840.0, 2160.0)] {
-            let ([x, y, w, h], alpha) = guide_download_rect(width, height, 1.0);
+            let ([x, y, w, h], alpha) = guide_card_rect(width, height, 1.0, 0.0);
             assert_eq!(alpha, 1.0);
             assert!(x > 0.0 && y > 0.0, "inside the display at {width}x{height}");
             assert!(
@@ -32842,12 +32976,12 @@ mod tests {
     /// in half by the side of the display.
     #[test]
     fn the_download_card_comes_in_from_off_the_edge() {
-        let (gone, invisible) = guide_download_rect(1920.0, 1080.0, 0.0);
+        let (gone, invisible) = guide_card_rect(1920.0, 1080.0, 0.0, 0.0);
         assert_eq!(invisible, 0.0);
         assert!(gone[0] >= 1920.0, "fully off the display before it arrives");
 
-        let (part, faint) = guide_download_rect(1920.0, 1080.0, 0.5);
-        let (settled, _) = guide_download_rect(1920.0, 1080.0, 1.0);
+        let (part, faint) = guide_card_rect(1920.0, 1080.0, 0.5, 0.0);
+        let (settled, _) = guide_card_rect(1920.0, 1080.0, 1.0, 0.0);
         assert!(faint > 0.0 && faint < 1.0);
         assert!(part[0] > settled[0] && part[0] < gone[0]);
         // Only sideways: a card that also rose or fell would be two movements
@@ -32860,7 +32994,7 @@ mod tests {
     #[test]
     fn the_download_card_wears_the_game_s_own_picture() {
         let guide = menu_with_a_download(Some(0.33), false);
-        let ([x, y, w, h], _) = guide_download_rect(1920.0, 1080.0, 1.0);
+        let ([x, y, w, h], _) = guide_card_rect(1920.0, 1080.0, 1.0, 0.0);
         let drawn = |slots: &dyn SlotLookup| -> Vec<u32> {
             guide_scene_with(&guide, None, None, &[], None, slots, 0.0, None)
                 .quads
@@ -32921,7 +33055,7 @@ mod tests {
         let mut guide = Guide::default();
         guide.open();
         guide.backdate_open(2.0);
-        guide.set_downloading(Some(crate::steam::Coming {
+        guide.set_installs(vec![crate::steam::Coming {
             whose: crate::steam::Whose::Epic {
                 app_name: "Quail".into(),
                 cover: Some("/art/Quail/cover.jpg".into()),
@@ -32931,9 +33065,9 @@ mod tests {
             share: Some(0.5),
             stuck: false,
             a_download: true,
-        }));
+        }]);
         while guide.animate_download(0.05) < 1.0 {}
-        let ([x, y, w, h], _) = guide_download_rect(1920.0, 1080.0, 1.0);
+        let ([x, y, w, h], _) = guide_card_rect(1920.0, 1080.0, 1.0, 0.0);
         let inside = |quad: &Quad| quad.x >= x && quad.y >= y && quad.x < x + w && quad.y < y + h;
         let drawn = |slots: &dyn SlotLookup| -> Vec<u32> {
             guide_scene_with(&guide, None, None, &[], None, slots, 0.0, None)
@@ -32977,7 +33111,7 @@ mod tests {
         };
         let said = |share: Option<f32>| -> Vec<String> {
             let guide = menu_with_a_download(share, false);
-            let ([x, y, w, h], _) = guide_download_rect(1920.0, 1080.0, 1.0);
+            let ([x, y, w, h], _) = guide_card_rect(1920.0, 1080.0, 1.0, 0.0);
             guide_scene_with(&guide, None, None, &[], None, &slots, 0.0, None)
                 .texts
                 .into_iter()
@@ -32994,6 +33128,80 @@ mod tests {
         // still goes up, and says the half it has: something is coming down and
         // Valve's client has not yet said how far.
         assert_eq!(said(None), vec!["Downloading Among Us".to_string()]);
+    }
+
+    /// Every install gets a card of its own: a launcher being set up stands
+    /// beside a game coming down, on the bubbles' own gap, wearing its own mark
+    /// and saying what it is doing with the name it is doing it to.
+    #[test]
+    fn every_install_gets_its_own_card_in_the_corner() {
+        let (width, height) = (1920.0, 1080.0);
+        let mut guide = Guide::default();
+        guide.open();
+        guide.backdate_open(2.0);
+        guide.set_installs(vec![
+            crate::steam::Coming {
+                whose: crate::steam::Whose::Steam(945360),
+                name: "Among Us".to_string(),
+                verb: "Downloading",
+                share: Some(0.33),
+                stuck: false,
+                a_download: true,
+            },
+            crate::steam::Coming {
+                whose: crate::steam::Whose::Launcher {
+                    mark: crate::retroarch::mark(),
+                },
+                name: "RetroArch".to_string(),
+                verb: "Installing",
+                share: Some(0.5),
+                stuck: false,
+                a_download: false,
+            },
+        ]);
+        while guide.animate_download(0.05) < 1.0 {}
+
+        let corner = guide_card_rect(width, height, 1.0, 0.0).0;
+        let above = guide_card_rect(width, height, 1.0, 1.0).0;
+        // One column, one width, and the bubbles' own gap between them.
+        assert_eq!(above[0], corner[0]);
+        assert_eq!(above[2], corner[2]);
+        assert!((corner[1] - (above[1] + above[3]) - TOAST_GAP * guide_scale(height)).abs() < 0.01);
+
+        let scene = guide_scene_with(
+            &guide,
+            None,
+            None,
+            &[],
+            None,
+            &GamePictures {
+                icon: Some(71),
+                cover: None,
+            },
+            0.0,
+            None,
+        );
+        let said_in = |rect: [f32; 4]| -> Vec<String> {
+            scene
+                .texts
+                .iter()
+                .filter(|text| {
+                    text.x >= rect[0]
+                        && text.y >= rect[1]
+                        && text.x < rect[0] + rect[2]
+                        && text.y < rect[1] + rect[3]
+                })
+                .map(|text| text.content.clone())
+                .collect()
+        };
+        assert_eq!(
+            said_in(corner),
+            vec!["Downloading Among Us".to_string(), "33%".to_string()]
+        );
+        assert_eq!(
+            said_in(above),
+            vec!["Installing RetroArch".to_string(), "50%".to_string()]
+        );
     }
 
     /// The machine's own work gets the same card, wearing the update mark, and
@@ -33013,7 +33221,7 @@ mod tests {
         while guide.working_is_moving() {
             guide.animate_working(0.05);
         }
-        let below = guide_download_rect(width, height, guide.download()).0;
+        let below = guide_card_rect(width, height, guide.download(), 0.0).0;
         let above = guide_card_rect(width, height, guide.working_at(), guide.working_row()).0;
         // One column, one width, and air between them: the bubbles' own gap,
         // because two of one piece of furniture may not be spaced two ways.
@@ -33074,7 +33282,7 @@ mod tests {
             icon: Some(71),
             cover: None,
         };
-        let ([x, y, w, h], _) = guide_download_rect(1920.0, 1080.0, 1.0);
+        let ([x, y, w, h], _) = guide_card_rect(1920.0, 1080.0, 1.0, 0.0);
         let bars = |share: Option<f32>, stuck: bool| -> Vec<f32> {
             let guide = menu_with_a_download(share, stuck);
             guide_scene_with(&guide, None, None, &[], None, &slots, 0.0, None)
@@ -33093,7 +33301,11 @@ mod tests {
         };
 
         let waiting = bars(None, false);
-        assert_eq!(waiting.len(), 1, "the groove alone, with nothing in it");
+        assert_eq!(
+            waiting.len(),
+            2,
+            "the groove and a marker running in it, with no reading yet"
+        );
         let going = bars(Some(0.33), false);
         assert_eq!(going.len(), 2);
         let stalled = bars(Some(0.33), true);
@@ -33111,7 +33323,7 @@ mod tests {
     /// through its glass. See `Scene::hide_text_behind`.
     #[test]
     fn the_download_card_cuts_the_words_it_stands_on() {
-        let ([x, y, w, _], _) = guide_download_rect(1920.0, 1080.0, 1.0);
+        let ([x, y, w, _], _) = guide_card_rect(1920.0, 1080.0, 1.0, 0.0);
         let mut scene = Scene::default();
         scene.texts.push(Text {
             content: "a window's title".to_string(),

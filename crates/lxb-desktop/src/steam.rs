@@ -991,6 +991,13 @@ pub enum Whose {
         app_name: String,
         cover: Option<std::path::PathBuf>,
     },
+    /// A launcher being installed, which is not a game at all: it has its own
+    /// mark and its own name, and no picture to look up.
+    Launcher {
+        /// The mark to draw where a picture would be, which is the launcher's
+        /// own, the same one its row wears.
+        mark: &'static str,
+    },
 }
 
 impl Coming {
@@ -1002,13 +1009,20 @@ impl Coming {
     pub fn steam_app_id(&self) -> Option<u32> {
         match self.whose {
             Whose::Steam(app_id) => Some(app_id),
-            Whose::Epic { .. } => None,
+            Whose::Epic { .. } | Whose::Launcher { .. } => None,
         }
     }
 
     /// What the card's one line says.
     pub fn said(&self) -> String {
-        format!("{} {}", crate::i18n::builtin(self.verb), self.name)
+        let verb = crate::i18n::builtin(self.verb);
+        // A card whose whole line is the verb — a launcher stage that already
+        // names itself, like Steam's "Unpacking Steam" — carries no name of its
+        // own, and a name that is not there is not a word to put after it.
+        match self.name.is_empty() {
+            true => verb.to_string(),
+            false => format!("{verb} {}", self.name),
+        }
     }
 }
 
@@ -2015,6 +2029,27 @@ impl Steam {
     /// to see that the column is from this morning.
     pub fn setup_progress(&self) -> Option<u8> {
         self.setting_up.as_ref()?.percent
+    }
+
+    /// The stage of the bootstrap, as the one word or phrase a card puts in
+    /// front of the name — `None` when there is no bootstrap running.
+    ///
+    /// The same stage the row under the account names, so a card and the row
+    /// agree: a card that said "Installing" through the unpack would be telling
+    /// somebody who walked away from the panel something that is not happening
+    /// any more. The raw words, which [`crate::i18n::builtin`] turns into the
+    /// shell's own — see [`Steam::setup_phase`], where the mapping is written
+    /// down.
+    pub fn setup_card_verb(&self) -> Option<&'static str> {
+        let step = self.setting_up.as_ref()?;
+        Some(match step.said.as_str() {
+            "Downloading Steam" => "Downloading Steam",
+            "Unpacking Steam" => "Unpacking Steam",
+            "Installing Steam" => "Installing Steam",
+            "Finishing up" => "Finishing up",
+            "Checking what Steam needs" => "Checking what Steam needs",
+            _ => return None,
+        })
     }
 
     pub fn loading_library(&self) -> bool {

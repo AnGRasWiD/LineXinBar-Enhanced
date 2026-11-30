@@ -581,14 +581,15 @@ pub struct Guide {
     /// Whether the shell still wants the card, as against whether it is still
     /// on screen. The target the openness below is easing towards.
     media_wanted: bool,
-    /// The download in the corner of the menu, or `None` for a session with
-    /// nothing coming down.
+    /// The installs in the corner of the menu: the games coming down and the
+    /// launchers being set up, in the order they are drawn — the one a person
+    /// is most likely watching first.
     ///
-    /// Kept for the whole of the card's life *including* its way out, exactly
-    /// as [`Guide::showing`] is: the card slides off over a third of a second
-    /// and has to go on saying what it said until it has gone. Dropped in
+    /// Kept for the whole of the cards' life *including* their way out, exactly
+    /// as [`Guide::showing`] is: a card slides off over a third of a second and
+    /// has to go on saying what it said until it has gone. Emptied in
     /// [`Guide::animate_download`], which is the only place that may.
-    arriving: Option<crate::steam::Coming>,
+    installs: Vec<crate::steam::Coming>,
     /// Whether the shell still wants that card. The target below eases to it.
     download_wanted: bool,
     /// How far the download card is in: 0 gone, 1 fully arrived. A position and
@@ -597,7 +598,7 @@ pub struct Guide {
     download_linear: f32,
     /// The work the machine is doing to itself in the corner of the menu, or
     /// `None` for a session that is not updating. Kept through the way out on
-    /// the terms [`Guide::arriving`] is kept, and dropped only by
+    /// the terms [`Guide::installs`] are kept, and dropped only by
     /// [`Guide::animate_working`].
     working: Option<Working>,
     /// Whether the shell still wants that card.
@@ -1289,33 +1290,40 @@ impl Guide {
         self.download_linear
     }
 
-    /// What that card is about, for as long as it is on screen.
+    /// What those cards are about, for as long as they are on screen: the games
+    /// coming down and the launchers being set up, in the order they are drawn.
     ///
-    /// Still answering through the whole of the way out, which is what lets the
+    /// Still answering through the whole of the way out, which is what lets a
     /// card keep its name and its bar while it slides off — see
     /// [[motion-and-animation-rules]]: nothing here vanishes before its
     /// transition has ended.
-    pub fn downloading(&self) -> Option<&crate::steam::Coming> {
-        self.arriving.as_ref()
+    pub fn installs(&self) -> &[crate::steam::Coming] {
+        &self.installs
     }
 
-    /// Put a download in the corner, take it away, or bring what is written on
-    /// it up to date.
+    /// Put the installs in the corner, take them away, or bring what is written
+    /// on them up to date.
     ///
     /// Replacing what is on a card that is already up must not restart its way
     /// in: a percentage arrives every couple of seconds while something is
     /// downloading, and a card that flew in again at each of them would be a
     /// card nobody could read.
-    pub fn set_downloading(&mut self, coming: Option<crate::steam::Coming>) {
-        match coming {
-            Some(coming) => {
-                if self.arriving.as_ref() != Some(&coming) {
-                    self.arriving = Some(coming);
-                }
-                self.download_wanted = true;
-            }
-            None => self.download_wanted = false,
+    ///
+    /// **Taking every install away does not take their words away.** An empty
+    /// list stops wanting the cards, but the ones on screen are kept — name,
+    /// mark and bar — for the whole of their way out, and dropped by
+    /// [`Guide::animate_download`] only when the flight is over. A card that
+    /// lost its words a third of a second before it left would be an empty
+    /// panel sliding off.
+    pub fn set_installs(&mut self, installs: Vec<crate::steam::Coming>) {
+        if installs.is_empty() {
+            self.download_wanted = false;
+            return;
         }
+        if self.installs != installs {
+            self.installs = installs;
+        }
+        self.download_wanted = true;
     }
 
     /// Advance the download card by `dt` and say how far in it is.
@@ -1334,7 +1342,7 @@ impl Guide {
             (self.download_linear - step).max(target)
         };
         if !self.download_wanted && self.download_linear <= 0.0 {
-            self.arriving = None;
+            self.installs.clear();
         }
         self.download_linear
     }
@@ -1355,7 +1363,7 @@ impl Guide {
     }
 
     /// What that card is about, for as long as it is on screen — through the
-    /// way out as well, exactly as [`Guide::downloading`] is.
+    /// way out as well, exactly as [`Guide::installs`] are.
     pub fn working(&self) -> Option<&Working> {
         self.working.as_ref()
     }
@@ -1376,7 +1384,7 @@ impl Guide {
     /// Put the machine's own work in the corner, take it away, or bring what
     /// is written on it up to date.
     ///
-    /// The same rule [`Guide::set_downloading`] keeps: replacing the words on
+    /// The same rule [`Guide::set_installs`] keeps: replacing the words on
     /// a card that is already up must never restart its way in, because the
     /// percentage under them changes every second.
     ///
@@ -1412,7 +1420,7 @@ impl Guide {
         // download under it stands on top. Asked of the card rather than of
         // the download's position, because a download leaving is still
         // standing in the corner for the whole of its way out.
-        let row = if self.arriving.is_some() { 1.0 } else { 0.0 };
+        let row = self.installs.len() as f32;
         self.working_row = if self.working_linear <= 0.0 {
             // Nothing is on screen to be seen moving, so the next arrival
             // starts where it belongs rather than sliding in from the row the
@@ -1433,7 +1441,7 @@ impl Guide {
     pub fn working_is_moving(&self) -> bool {
         self.working_linear != if self.working_wanted { 1.0 } else { 0.0 }
             || (self.working_linear > 0.0
-                && self.working_row != if self.arriving.is_some() { 1.0 } else { 0.0 })
+                && self.working_row != self.installs.len() as f32)
     }
 
     /// Whether the media rows are still moving.
@@ -3803,26 +3811,26 @@ mod tests {
     fn the_download_card_keeps_its_words_until_it_has_finished_leaving() {
         let mut guide = Guide::default();
         assert_eq!(guide.download(), 0.0);
-        assert!(guide.downloading().is_none());
+        assert!(guide.installs().is_empty());
 
-        guide.set_downloading(Some(coming(945360, "Among Us", Some(0.33))));
+        guide.set_installs(vec![coming(945360, "Among Us", Some(0.33))]);
         assert!(guide.download_is_moving());
         while guide.animate_download(0.05) < 1.0 {}
         assert!(!guide.download_is_moving());
         assert_eq!(
-            guide.downloading().map(|coming| coming.said()),
+            guide.installs().first().map(|coming| coming.said()),
             Some("Downloading Among Us".to_string())
         );
 
-        guide.set_downloading(None);
+        guide.set_installs(Vec::new());
         while guide.download() > 0.0 {
             assert!(
-                guide.downloading().is_some(),
+                !guide.installs().is_empty(),
                 "the card must keep its name for the whole of the way out"
             );
             guide.animate_download(0.05);
         }
-        assert!(guide.downloading().is_none());
+        assert!(guide.installs().is_empty());
         assert!(!guide.download_is_moving());
     }
 
@@ -3834,15 +3842,15 @@ mod tests {
     #[test]
     fn a_new_percentage_does_not_send_the_card_back_out() {
         let mut guide = Guide::default();
-        guide.set_downloading(Some(coming(945360, "Among Us", Some(0.10))));
+        guide.set_installs(vec![coming(945360, "Among Us", Some(0.10))]);
         guide.animate_download(ARRIVING_FLIGHT * 0.5);
         let half = guide.download();
         assert!(half > 0.0 && half < 1.0);
 
-        guide.set_downloading(Some(coming(945360, "Among Us", Some(0.20))));
+        guide.set_installs(vec![coming(945360, "Among Us", Some(0.20))]);
         assert_eq!(guide.download(), half, "it carries on from where it was");
         assert_eq!(
-            guide.downloading().and_then(|coming| coming.share),
+            guide.installs().first().and_then(|coming| coming.share),
             Some(0.20),
             "and says the new number"
         );
@@ -3879,7 +3887,7 @@ mod tests {
         assert_eq!(guide.working_row(), 0.0, "alone, it is the corner");
 
         // A download starting under it lifts it, and it is seen to be lifted.
-        guide.set_downloading(Some(coming(945360, "Among Us", Some(0.33))));
+        guide.set_installs(vec![coming(945360, "Among Us", Some(0.33))]);
         frame(&mut guide, ARRIVING_FLIGHT * 0.5);
         let midway = guide.working_row();
         assert!(midway > 0.0 && midway < 1.0, "jumped straight to {midway}");
@@ -3890,8 +3898,8 @@ mod tests {
 
         // The download finishing brings it back down — and not before the card
         // under it has finished leaving, or it would come down onto one.
-        guide.set_downloading(None);
-        while guide.downloading().is_some() {
+        guide.set_installs(Vec::new());
+        while !guide.installs().is_empty() {
             assert_eq!(guide.working_row(), 1.0, "not while there is one under it");
             frame(&mut guide, 0.05);
         }
@@ -3917,10 +3925,10 @@ mod tests {
     #[test]
     fn a_card_turned_round_half_way_carries_on_from_where_it_is() {
         let mut guide = Guide::default();
-        guide.set_downloading(Some(coming(504230, "Celeste", None)));
+        guide.set_installs(vec![coming(504230, "Celeste", None)]);
         guide.animate_download(ARRIVING_FLIGHT * 0.4);
         let reached = guide.download();
-        guide.set_downloading(None);
+        guide.set_installs(Vec::new());
         let next = guide.animate_download(ARRIVING_FLIGHT * 0.1);
         assert!(next < reached, "it starts back from where it had got to");
         assert!(next > 0.0, "and does not jump to the end");

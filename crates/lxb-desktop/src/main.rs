@@ -7613,6 +7613,16 @@ impl Shell {
                     // control. A second screen showing its own bar is not the
                     // one they would move.
                     if focused { legend } else { None },
+                    // The installs coming down, in this screen's own corner —
+                    // but only while the guide is not over it, because the
+                    // guide draws the same cards on top of this screen and a
+                    // second copy would be two of everything.
+                    if focused && !menu_here {
+                        Some(&self.guide)
+                    } else {
+                        None
+                    },
+                    backdrop_blur,
                 )
             };
             // Before anything else is done to it: the arrival is where the
@@ -22031,16 +22041,22 @@ impl Shell {
         // cover joins the rows so that the card has something to draw while its
         // icon is on its way, and for good if Steam publishes no icon for it.
         // An Epic game's cover is a file, like the one its row draws.
-        let arriving = self
-            .guide
-            .downloading()
-            .and_then(steam::Coming::steam_app_id);
-        games.extend(arriving);
-        if let Some(steam::Whose::Epic {
-            cover: Some(cover), ..
-        }) = self.guide.downloading().map(|coming| &coming.whose)
-        {
-            files.insert(cover.clone());
+        // Every install in the corner is worth a picture wherever its row
+        // happens to be: a Steam game's icon (and its cover, to draw while the
+        // icon is on its way), an Epic game's cover file. A launcher has none
+        // to look up — it wears its own mark.
+        let mut arriving: Vec<u32> = Vec::new();
+        for coming in self.guide.installs() {
+            if let Some(app_id) = coming.steam_app_id() {
+                arriving.push(app_id);
+                games.insert(app_id);
+            }
+            if let steam::Whose::Epic {
+                cover: Some(cover), ..
+            } = &coming.whose
+            {
+                files.insert(cover.clone());
+            }
         }
         for path in &files {
             if self
@@ -22100,15 +22116,15 @@ impl Shell {
         // The cover is asked for as well, through `games` above, because it is
         // what the card draws while the icon is on its way and what it draws
         // for good if the game publishes no icon at all.
-        if let Some(app_id) = arriving {
-            let held = self.art.icon(app_id).and_then(|path| {
+        for app_id in &arriving {
+            let held = self.art.icon(*app_id).and_then(|path| {
                 self.gpu
                     .as_ref()
                     .and_then(|gpu| gpu.thumbnail(path).map(|_| ()))
             });
             if held.is_none() {
                 self.art
-                    .want(app_id, art::Piece::Icon, self.steam.pictures(app_id));
+                    .want(*app_id, art::Piece::Icon, self.steam.pictures(*app_id));
             }
         }
         // And the picture behind each display, which is the one row each cursor
@@ -22269,7 +22285,7 @@ impl Shell {
         // The card's icon is held on the same terms as a cover: it is in the
         // thumbnail band, so it has to be said to be wanted or the next pass
         // gives its cell away.
-        if let Some(path) = arriving.and_then(|app_id| self.art.icon(app_id)) {
+        if let Some(path) = arriving.first().and_then(|app_id| self.art.icon(*app_id)) {
             wanted.insert(path.to_path_buf());
         }
         // And the faces, which are in that same band and would have their cells
@@ -25905,22 +25921,41 @@ impl Shell {
         // where the picture is asked for — `sync_thumbnails` runs a few lines
         // after this in the loop and reads the card to know which game's icon
         // is worth having.
-        let coming = self
-            .steam
-            .downloading()
-            .or_else(|| self.what_a_waiting_press_is_watching())
-            // Then an Epic game coming down, on the same card, because it is
-            // the same fact about the machine — and ahead of what follows,
-            // which is work over a game that already plays.
-            .or_else(|| self.heroic.downloading())
-            // And last, work the client has in hand that neither of those
-            // would say: a shader cache over a game that is on the disk and
-            // plays, with nobody standing in front of a loading screen waiting
-            // for it. Measured on this machine on 2026-09-04 — 190 MB fetched
-            // under `StateFlags 4` from the first byte to the last, said
-            // nowhere in the shell at all. See
-            // [`steam::Steam::what_the_client_is_getting_on_with`].
-            .or_else(|| self.steam.what_the_client_is_getting_on_with());
+        let mut installs: Vec<steam::Coming> = Vec::new();
+        // The launchers being set up, first: they are what a person pressed and
+        // then walked away from, and the corner is where they look for it.
+        installs.extend(self.launcher_installs());
+        if let Some(coming) = self.steam.downloading() {
+            installs.push(coming);
+        }
+        if let Some(coming) = self.what_a_waiting_press_is_watching() {
+            installs.push(coming);
+        }
+        // Then an Epic game coming down, on the same card, because it is
+        // the same fact about the machine — and ahead of what follows,
+        // which is work over a game that already plays.
+        if let Some(coming) = self.heroic.downloading() {
+            installs.push(coming);
+        }
+        // And last, work the client has in hand that neither of those
+        // would say: a shader cache over a game that is on the disk and
+        // plays, with nobody standing in front of a loading screen waiting
+        // for it. Measured on this machine on 2026-09-04 — 190 MB fetched
+        // under `StateFlags 4` from the first byte to the last, said
+        // nowhere in the shell at all. See
+        // [`steam::Steam::what_the_client_is_getting_on_with`].
+        if let Some(coming) = self.steam.what_the_client_is_getting_on_with() {
+            installs.push(coming);
+        }
+        // The same game twice would be two cards about one download: the press
+        // that is not yet in the library and the library's own word for it are
+        // one game, and a shader cache is over a game that may also be coming
+        // down. First one wins, and the order above is the order of trust.
+        let mut seen = std::collections::HashSet::new();
+        installs.retain(|coming| match coming.steam_app_id() {
+            Some(app_id) => seen.insert(app_id),
+            None => true,
+        });
         // A download only. The second kind of card is work Steam is doing
         // before it will open a window — a shader cache, an update it has not
         // written down — and a game that was playable throughout has not
@@ -25929,12 +25964,12 @@ impl Shell {
         // says when one has landed, and [`Shell::epic_download_ended`]
         // announces it — so what goes on from here is a Steam game or nothing.
         self.a_download_ended(
-            coming
-                .as_ref()
-                .filter(|coming| coming.a_download)
+            installs
+                .iter()
+                .find(|coming| coming.a_download)
                 .and_then(steam::Coming::steam_app_id),
         );
-        self.guide.set_downloading(coming);
+        self.guide.set_installs(installs);
         // Every one of the three that a row is built from, and `reach` is not
         // the afterthought it looks like: Steam answering changes one line of
         // one row and nothing else, so this is the only thing that would ask
@@ -38572,7 +38607,7 @@ impl Shell {
                 .is_some_and(|watch| watch.playing().iter().any(|player| player.playing));
         let holds = idle::Holds {
             playing,
-            downloading: self.guide.downloading().is_some(),
+            downloading: !self.guide.installs().is_empty(),
             copying: self.transfer_running(),
             asked: self.power_bus.sleep_held(),
         };
@@ -40087,6 +40122,97 @@ impl Shell {
     /// the card away too, and so does a copy turning out to need repairing, and
     /// neither is anything to announce — so the game has to be **playable** on
     /// the disk before a word is said. That is the whole of the test.
+    /// The launchers being set up right now, as cards for the corner.
+    ///
+    /// A launcher is not a game: it has its own mark and its own name, and no
+    /// picture to look up. What each one is doing comes from the helper doing
+    /// it, so the corner says the same thing its panel would while the person
+    /// who pressed it is somewhere else.
+    fn launcher_installs(&self) -> Vec<steam::Coming> {
+        let mut installs = Vec::new();
+        let mut card =
+            |mark: &'static str, name: String, verb: &'static str, share: Option<f32>| {
+                installs.push(steam::Coming {
+                    whose: steam::Whose::Launcher { mark },
+                    name,
+                    verb,
+                    share,
+                    stuck: false,
+                    a_download: false,
+                });
+            };
+        // Steam installing itself: the card wears the stage the row does, and
+        // that stage already names Steam — see
+        // [`steam::Steam::setup_card_verb`].
+        if let Some(verb) = self.steam.setup_card_verb() {
+            card(
+                crate::icons::STEAM,
+                String::new(),
+                verb,
+                self.steam.setup_progress().map(|share| f32::from(share) / 100.0),
+            );
+        }
+        if let Some(installing) = self.heroic.installing() {
+            card(
+                crate::heroic::mark(),
+                crate::heroic::TITLE.to_string(),
+                "Installing",
+                installing.progress,
+            );
+        }
+        if let Some(installing) = self.retroarch.installing() {
+            card(
+                crate::retroarch::mark(),
+                "RetroArch".to_string(),
+                "Installing",
+                installing.progress,
+            );
+        }
+        // The PlayStation 3's helper names its own stages, and two of them are
+        // the two the card knows: fetching the system software, and putting it
+        // on. Setting the launcher up and adding a game to it are the same work
+        // over different things.
+        let ps3_verb = |stage: ps3::Stage| match stage {
+            ps3::Stage::Downloading => "Downloading",
+            _ => "Installing",
+        };
+        if let Some(working) = self.ps3.setting_up() {
+            card(
+                crate::ps3::mark(),
+                crate::ps3::TITLE.to_string(),
+                ps3_verb(working.stage),
+                working.progress,
+            );
+        }
+        if let Some((path, working)) = self.ps3.adding() {
+            let name = self
+                .ps3_title_at(path)
+                .or_else(|| {
+                    path.file_stem()
+                        .map(|stem| stem.to_string_lossy().into_owned())
+                })
+                .unwrap_or_else(|| crate::ps3::TITLE.to_string());
+            card(
+                crate::ps3::mark(),
+                name,
+                ps3_verb(working.stage),
+                working.progress,
+            );
+        }
+        // And Windows Apps, whose setup the helper reports the same way its
+        // panel does: the progress it is fetching with, or nothing at all for
+        // the stages that have no number.
+        if matches!(self.proton.press(), crate::proton::Press::Working) {
+            card(
+                crate::proton::mark(),
+                crate::proton::TITLE.to_string(),
+                "Installing",
+                self.proton.arriving(),
+            );
+        }
+        installs
+    }
+
     fn a_download_ended(&mut self, now: Option<u32>) {
         let was = self.download_on_the_card;
         self.download_on_the_card = now;
