@@ -3339,6 +3339,29 @@ impl Heroic {
             a_download: true,
         })
     }
+
+    /// The Epic games Heroic is taking off the disk, as cards for the corner —
+    /// the other direction of [`Heroic::downloading`], and the same shape.
+    pub fn removing(&self) -> Vec<crate::steam::Coming> {
+        let Some(inner) = self.inner.as_ref() else {
+            return Vec::new();
+        };
+        inner
+            .removing
+            .iter()
+            .map(|app_name| crate::steam::Coming {
+                whose: crate::steam::Whose::Epic {
+                    app_name: app_name.clone(),
+                    cover: self.cover_of(app_name).map(PathBuf::from),
+                },
+                name: inner.title_of(app_name).to_string(),
+                verb: "Removing",
+                share: None,
+                stuck: false,
+                a_download: false,
+            })
+            .collect()
+    }
 }
 
 /// How much room is left where games go: the folder itself, or the nearest

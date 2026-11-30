@@ -82,13 +82,18 @@ impl Program {
     /// The mark every panel of its removal wears — the same one its row wears,
     /// so the question is plainly about the thing that was pressed.
     pub fn mark(self) -> String {
+        self.mark_glyph().to_string()
+    }
+
+    /// The same mark as a name the corner's cards can wear — [`Self::mark`]
+    /// hands back a `String` for a panel, and a card holds a `&'static str`.
+    pub fn mark_glyph(self) -> &'static str {
         match self {
-            Program::Steam => crate::icons::STEAM.to_string(),
-            Program::Heroic => crate::heroic::mark().to_string(),
-            Program::RetroArch => crate::retroarch::mark().to_string(),
-            Program::Rpcs3 => crate::ps3::mark().to_string(),
-            Program::Windows => crate::proton::mark().to_string(),
-            Program::SteamDevices => crate::icons::STEAM.to_string(),
+            Program::Steam | Program::SteamDevices => crate::icons::STEAM,
+            Program::Heroic => crate::heroic::mark(),
+            Program::RetroArch => crate::retroarch::mark(),
+            Program::Rpcs3 => crate::ps3::mark(),
+            Program::Windows => crate::proton::mark(),
         }
     }
 

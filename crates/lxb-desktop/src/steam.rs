@@ -4370,6 +4370,26 @@ impl Steam {
         self.removing.contains(&app_id)
     }
 
+    /// The games Valve's client is taking off the disk, as cards for the
+    /// corner — the other direction of the same fact a download card is.
+    pub fn removing(&self) -> Vec<crate::steam::Coming> {
+        use lxb_steam::library::Standing;
+        self.games
+            .iter()
+            .filter(|game| {
+                self.removing.contains(&game.app_id) || game.standing == Standing::Uninstalling
+            })
+            .map(|game| crate::steam::Coming {
+                whose: crate::steam::Whose::Steam(game.app_id),
+                name: game.name.clone(),
+                verb: "Removing",
+                share: None,
+                stuck: false,
+                a_download: false,
+            })
+            .collect()
+    }
+
     /// One game out of the library, by its app id.
     pub fn game(&self, app_id: u32) -> Option<&Game> {
         self.games.iter().find(|game| game.app_id == app_id)

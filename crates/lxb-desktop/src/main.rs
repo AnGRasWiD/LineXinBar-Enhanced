@@ -25939,6 +25939,7 @@ impl Shell {
         // The launchers being set up, first: they are what a person pressed and
         // then walked away from, and the corner is where they look for it.
         installs.extend(self.launcher_installs());
+        installs.extend(self.uninstalls());
         if let Some(coming) = self.steam.downloading() {
             installs.push(coming);
         }
@@ -40258,6 +40259,48 @@ impl Shell {
             );
         }
         installs
+    }
+
+    /// The launchers and games being taken off the disk, as cards for the
+    /// corner.
+    ///
+    /// The other half of the installs, and the same fact about the machine: a
+    /// removal takes as long as a download and is just as much something to
+    /// walk away from, so it stands on the same queue.
+    fn uninstalls(&self) -> Vec<steam::Coming> {
+        let mut cards = Vec::new();
+        // A launcher coming off, from the panel's own state.
+        if let Some(state) = self.uninstalling.as_ref() {
+            if let Removing::Program(program) | Removing::ProgramData(program) = &state.removing {
+                cards.push(steam::Coming {
+                    whose: steam::Whose::Launcher {
+                        mark: program.mark_glyph(),
+                    },
+                    name: program.name().to_string(),
+                    verb: "Removing",
+                    share: None,
+                    stuck: false,
+                    a_download: false,
+                });
+            }
+        }
+        cards.extend(self.steam.removing());
+        cards.extend(self.heroic.removing());
+        if self.windows_removing {
+            if let Some(name) = self.windows_removing_name.clone() {
+                cards.push(steam::Coming {
+                    whose: steam::Whose::Launcher {
+                        mark: crate::proton::mark(),
+                    },
+                    name,
+                    verb: "Removing",
+                    share: None,
+                    stuck: false,
+                    a_download: false,
+                });
+            }
+        }
+        cards
     }
 
     fn a_download_ended(&mut self, now: Option<u32>) {
