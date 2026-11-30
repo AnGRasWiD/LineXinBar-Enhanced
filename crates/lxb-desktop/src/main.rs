@@ -7243,7 +7243,8 @@ impl Shell {
                 panel.home_rect = start_card_rect;
             }
             let step = dt / HOME_FLIGHT;
-            let home_target = if menu_here { 1.0 } else { 0.0 };
+            // The main window grows back while the column is still leaving.
+            let home_target = if menu_here && self.guide.is_menu() { 1.0 } else { 0.0 };
             panel.home_linear = approach(panel.home_linear, home_target, step);
             panel.blur_linear = approach(panel.blur_linear, home_target, step);
 
