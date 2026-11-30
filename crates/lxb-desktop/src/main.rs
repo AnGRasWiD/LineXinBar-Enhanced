@@ -1669,6 +1669,7 @@ fn main() -> anyhow::Result<()> {
         windows_asked_remove: None,
         windows_compat_menu: None,
         windows_removing: false,
+        windows_removing_name: None,
         windows_run_inside_row: None,
         windows_run_inside_for: None,
         windows_settling: None,
@@ -4922,6 +4923,10 @@ struct Shell {
     /// Whether the panel on screen is the one holding while a game comes off
     /// the disk, so only that one is taken down when the answer arrives.
     windows_removing: bool,
+    /// The name of the Windows game being removed, kept for the announcement
+    /// that follows: by the time the helper answers, the row that carried the
+    /// name is gone.
+    windows_removing_name: Option<String>,
     /// What [`Shell::windows_run_inside_for`] was when the Windows Apps
     /// column was last built.
     ///
@@ -26847,6 +26852,19 @@ impl Shell {
     /// did not is said.
     fn epic_uninstall_ended(&mut self, ended: heroic::Ended) {
         if ended.worked {
+            let icon = self
+                .heroic
+                .cover_of(&ended.app_name)
+                .map(str::to_string)
+                .unwrap_or_else(|| heroic::mark().to_string());
+            self.notifications.announce(
+                &ended.title,
+                crate::i18n::text("shell-has-been-removed"),
+                &icon,
+            );
+            self.load_notification_icons();
+            self.sync_notification_panel();
+            self.needs_redraw = true;
             return;
         }
         let mut lines = vec![dialog::Line::Note(
@@ -28822,6 +28840,7 @@ impl Shell {
         // files, and a question that simply vanished would leave somebody
         // watching a row that has not gone yet.
         self.windows_removing = true;
+        self.windows_removing_name = Some(name.clone());
         let from = self.dialog_origin();
         self.dialog.wait(
             from,
@@ -28839,11 +28858,22 @@ impl Shell {
     /// say so where it did not work.
     fn windows_game_removed(&mut self, trouble: Option<&str>) {
         let panel_up = std::mem::take(&mut self.windows_removing);
+        let name = self.windows_removing_name.take();
         if panel_up && self.dialog.is_open() {
             self.dialog.close();
         }
         if let Some(why) = trouble {
             self.say_about_windows(why);
+        } else if let Some(name) = name {
+            // Quiet news, on the same terms a finished download is: somebody
+            // pressed Uninstall and walked away, and the helper has answered.
+            self.notifications.announce(
+                &name,
+                crate::i18n::text("shell-has-been-removed"),
+                proton::mark(),
+            );
+            self.load_notification_icons();
+            self.sync_notification_panel();
         }
         self.needs_redraw = true;
     }
@@ -31558,8 +31588,15 @@ impl Shell {
                 }
                 return;
             }
-            steam::Ended::Done { .. } | steam::Ended::Removed { .. } => {
+            steam::Ended::Done { .. } => {
                 tracing::info!(?answer, "a game finished moving");
+                return;
+            }
+            // A game off the disk is news somebody who pressed Uninstall and
+            // walked away is owed, on the same terms an install's finish is. See
+            // [`Shell::say_a_game_was_removed`].
+            steam::Ended::Removed { app_id } => {
+                self.say_a_game_was_removed(app_id);
                 return;
             }
             // Nothing went wrong: the game has agreements to accept first, and
@@ -39728,6 +39765,7 @@ impl Shell {
         self.windows_run_inside_for = None;
         self.windows_settling = None;
         self.windows_removing = false;
+        self.windows_removing_name = None;
     }
 
     fn confirm_privacy_visibility(&mut self, option: settings::PrivacyOption, save: bool) {
@@ -40271,6 +40309,34 @@ impl Shell {
         // The rest is what every other announcement does: the open panel is a
         // list of the very thing that has just changed, and the picture has to
         // be found before anything tries to draw it.
+        self.load_notification_icons();
+        self.sync_notification_panel();
+        self.needs_redraw = true;
+    }
+
+    /// Say that a game has left the disk, to somebody who asked for it and
+    /// walked away.
+    ///
+    /// The other half of the Uninstall press, said on the same terms a finished
+    /// download is: quiet news somebody is glad of rather than news they have
+    /// to act on. Valve's client does the work on its own clock, so the ending
+    /// arrives whenever it arrives.
+    fn say_a_game_was_removed(&mut self, app_id: u32) {
+        let Some(name) = self.steam.game(app_id).map(|game| game.name.clone()) else {
+            return;
+        };
+        let icon = self
+            .art
+            .icon(app_id)
+            .or_else(|| self.art.cover(app_id))
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_else(|| icons::STEAM.to_string());
+        tracing::info!(app_id, name, "announcing a finished removal");
+        self.notifications.announce(
+            &name,
+            crate::i18n::text("shell-has-been-removed"),
+            &icon,
+        );
         self.load_notification_icons();
         self.sync_notification_panel();
         self.needs_redraw = true;
