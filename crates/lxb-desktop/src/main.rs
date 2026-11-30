@@ -1821,6 +1821,7 @@ fn main() -> anyhow::Result<()> {
         steam_sight: SteamSight::Background,
         steam_button: None,
         hidden_steam_setup_windows: [false; 2],
+        steam_setup_window_let_go: None,
         restoring: None,
         guide_card_rects: std::collections::HashMap::new(),
         keyboard: None,
@@ -4419,6 +4420,13 @@ fn a_hidden_window_is_a_question(
 /// minute it exists. See [`Shell::sync_steam_setup_windows`].
 const SETUP_WINDOW_NAME: &str = "zenity";
 
+/// How long the bootstrapper's window is kept hidden after the setup is over.
+///
+/// Valve's launcher closes it itself within a second of finishing; this is the
+/// room that takes, with some to spare, and no more — the window is given back
+/// after it so that nothing is ever left hidden for good.
+const STEAM_BOOTSTRAP_LINGER: Duration = Duration::from_secs(5);
+
 /// Whether one window belongs to Valve's client.
 ///
 /// The same names the compositor is asked to hide by, folded the same way. A
@@ -5749,6 +5757,10 @@ struct Shell {
     /// A plain remembered answer, so the request is made when it changes and
     /// not once a frame. See [`Shell::sync_steam_setup_windows`].
     hidden_steam_setup_windows: [bool; 2],
+    /// When the bootstrapper's window may be shown again: a little after the
+    /// setup ended, so the launcher has closed it first. See
+    /// [`Shell::sync_steam_setup_windows`].
+    steam_setup_window_let_go: Option<Instant>,
     /// A window flying back out of its tile, drawn by the compositor.
     restoring: Option<Restore>,
     /// Eased card rectangles by window id (`u64::MAX` is the start card),
@@ -24393,7 +24405,22 @@ impl Shell {
     /// Keep Valve's updater behind the shell. The Flatpak wrapper also uses
     /// Zenity for warnings that need to be acknowledged before Steam starts.
     fn sync_steam_setup_windows(&mut self) {
-        let hidden = [self.steam.hide_setup_zenity(), self.steam.setting_up()];
+        let wanted = [self.steam.hide_setup_zenity(), self.steam.setting_up()];
+        // The bootstrapper's window is let go of a moment after the setup says
+        // it is done, not on the frame it says so. Valve's launcher closes it
+        // itself, and it is still standing on that frame: showing it again is
+        // what put a full-sized download window on the screen for an instant
+        // at the very end. What is wanted is that it is never *seen*, so it is
+        // kept hidden until it has had the time to go — and given back after
+        // that regardless, because a window nobody can see and nothing closes
+        // is a hole in the screen the shell would have made itself.
+        let hidden = [
+            wanted[0],
+            wanted[1] || self.steam_setup_window_let_go.is_some_and(|at| at > Instant::now()),
+        ];
+        if wanted[1] {
+            self.steam_setup_window_let_go = Some(Instant::now() + STEAM_BOOTSTRAP_LINGER);
+        }
         let previous = std::mem::replace(&mut self.hidden_steam_setup_windows, hidden);
         if hidden == previous || !self.steam.driving() {
             return;
