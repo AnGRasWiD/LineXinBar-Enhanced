@@ -34060,6 +34060,57 @@ mod tests {
         }
     }
 
+    /// A card that has finished is drawn on its way off the right edge — in the
+    /// scene, with its words — and not gone from it on the frame it finished.
+    #[test]
+    fn a_finished_card_is_drawn_flying_out_to_the_right() {
+        let (width, height) = (1920.0, 1080.0);
+        let mut guide = Guide::default();
+        let one = |id: u32| crate::steam::Coming {
+            whose: crate::steam::Whose::Steam(id),
+            name: format!("Game {id}"),
+            verb: "Downloading",
+            share: Some(0.5),
+            stuck: false,
+            a_download: true,
+        };
+        guide.set_installs(vec![one(1), one(2)]);
+        while guide.download_is_moving() {
+            guide.animate_download(0.05);
+        }
+        let foot = card_foot(width, height, 0.0);
+        let slots = GamePictures {
+            icon: Some(71),
+            cover: None,
+        };
+        let drawn = |guide: &Guide, title: &str| {
+            let mut scene = Scene::default();
+            push_corner_cards(
+                &mut scene, guide, &slots, 0.0, 0.0, width, height, foot, 0.0, MAX_QUEUE_CARDS,
+            );
+            scene
+                .texts
+                .iter()
+                .find(|text| text.content == title)
+                .map(|text| text.x)
+        };
+        let settled = drawn(&guide, "Downloading Game 1").expect("it stands");
+
+        // Game 1 finishes.
+        guide.set_installs(vec![one(2)]);
+        // Half way through the flight, whatever its length is.
+        guide.animate_download(0.17);
+        let going = drawn(&guide, "Downloading Game 1")
+            .expect("it is still on screen, not gone on the frame it finished");
+        assert!(going > settled, "and on its way to the right: {going} > {settled}");
+
+        while guide.download_is_moving() {
+            guide.animate_download(0.05);
+        }
+        assert!(drawn(&guide, "Downloading Game 1").is_none(), "gone once it has left");
+        assert!(drawn(&guide, "Downloading Game 2").is_some(), "and the other stays");
+    }
+
     /// At most five cards stand on the start screen, and the ones past them are
     /// counted by a square over the stack instead of drawn.
     #[test]

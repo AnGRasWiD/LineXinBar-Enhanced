@@ -22147,8 +22147,13 @@ impl Shell {
         // happens to be: a Steam game's icon (and its cover, to draw while the
         // icon is on its way), an Epic game's cover file. A launcher has none
         // to look up — it wears its own mark.
+        //
+        // Every card on screen and not only the ones that are wanted: one that
+        // has finished is still on its way out to the right for a third of a
+        // second, and a picture given up the moment it finished would leave an
+        // empty square flying off.
         let mut arriving: Vec<u32> = Vec::new();
-        for coming in self.guide.installs() {
+        for (coming, _, _) in self.guide.cards() {
             if let Some(app_id) = coming.steam_app_id() {
                 arriving.push(app_id);
                 games.insert(app_id);
