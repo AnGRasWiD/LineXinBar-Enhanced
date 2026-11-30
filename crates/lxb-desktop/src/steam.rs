@@ -5243,8 +5243,11 @@ mod tests {
         let not = not.panel().expect("a panel").lines;
         assert_eq!(counting.len(), not.len(), "{counting:?} against {not:?}");
         assert!(counting.contains(&dialog::Line::Progress(7)));
-        assert!(not.contains(&dialog::Line::Waiting));
-        assert!(not.iter().any(|line| matches!(line, dialog::Line::IndeterminateProgress)));
+        // The lights rather than an empty bar: a step with nothing to count
+        // still has to say it is moving. See [`dialog::Line::IndeterminateProgress`].
+        assert!(not
+            .iter()
+            .any(|line| matches!(line, dialog::Line::IndeterminateProgress)));
         assert!(
             !not.iter()
                 .any(|line| matches!(line, dialog::Line::Progress(_))),

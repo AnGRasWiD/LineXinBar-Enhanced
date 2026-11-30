@@ -30760,14 +30760,21 @@ mod tests {
                 < 0.01,
             "the row's face {chip:?} runs into the button at {button:?}"
         );
-        // The writing stops with it.
+        // The writing stops with it — or scrolls inside it: a label too long
+        // for its chip is wider than the chip and kept on the row by its clip,
+        // so it is the clip that has to stop at the face's edge. See
+        // [`context_scrolling_label_width`].
         let runs = context_scene(&menu, width, height).texts;
         for text in runs
             .iter()
             .filter(|text| text.y >= row[1] - 1.0 && text.y <= row[1] + row[3] && text.x >= row[0])
         {
+            let stops = match text.clip {
+                Some([x, _, w, _]) => x + w,
+                None => text.x + text.max_width,
+            };
             assert!(
-                text.x + text.max_width <= chip[0] + chip[2] + 0.01,
+                stops <= chip[0] + chip[2] + 0.01,
                 "{:?} runs past the row's face at {chip:?}",
                 text.content
             );
