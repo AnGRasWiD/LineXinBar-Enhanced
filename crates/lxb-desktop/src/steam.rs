@@ -1023,7 +1023,9 @@ impl Coming {
         let whose = match &self.whose {
             Whose::Steam(app_id) => format!("steam:{app_id}"),
             Whose::Epic { app_name, .. } => format!("epic:{app_name}"),
-            Whose::Launcher { mark } => format!("launcher:{mark}"),
+            // A launcher's name is the sentence its row says, which changes as
+            // the install goes on; the mark is what the card is about.
+            Whose::Launcher { mark } => return format!("launcher:{mark}"),
         };
         format!("{whose}:{}", self.name)
     }
