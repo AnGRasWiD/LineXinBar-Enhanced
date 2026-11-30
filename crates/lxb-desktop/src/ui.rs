@@ -2462,7 +2462,6 @@ fn push_corner_marks(
 /// the start screen.
 pub fn build_corner(
     corner: Corner<'_>,
-    legend: Option<(Legend, f32, f32)>,
     width: f32,
     height: f32,
     slots: &impl SlotLookup,
@@ -2485,35 +2484,10 @@ pub fn build_corner(
         corner_line(scale),
         slots,
     );
-    let mut texts = Vec::new();
-    // The start screen's own row, at full size and fading out as the menu's
-    // fades in. Drawn here, outside the miniature, because inside it the row
-    // would be shrunk with the card and stand over the menu's.
-    if let Some((legend, ink, middle)) = legend {
-        let hints = searching_hints(legend.pad, legend.options, legend.friends, legend.search);
-        let (hints, size) = legend_that_fits_keeping_the_way_out(
-            hints,
-            &LegendSize {
-                glyph: START_HINT_GLYPH * scale,
-                label: START_HINT_LABEL * scale,
-                gap: START_HINT_GAP * scale,
-                step: START_HINT_STEP * scale,
-            },
-            (width - CORNER_INSET * scale * 2.0).max(0.0),
-        );
-        legend_row(
-            &mut quads,
-            &mut texts,
-            &hints,
-            slots,
-            width - CORNER_INSET * scale,
-            middle,
-            &size,
-            theme.text.a(CORNER_INK * ink),
-            theme.text_soft.a(CORNER_INK * ink),
-        );
+    Scene {
+        quads,
+        texts: Vec::new(),
     }
-    Scene { quads, texts }
 }
 
 /// Lay out one display's bar.
@@ -14964,14 +14938,151 @@ fn corner_cards(guide: &Guide) -> (f32, f32) {
     reach
 }
 
-/// The line the start screen's legend rides on while the menu comes and goes:
-/// at the foot of the display with the start screen to itself, and climbed over
-/// whatever the corner's cards stand on once the menu is up — the same line the
-/// menu's own legend takes, so the two cross-fade on one line.
-pub fn start_legend_middle(guide: &Guide, width: f32, height: f32, flight: f32) -> f32 {
-    let line = guide_legend_line(guide, width, height);
-    let settled = height - corner_line(guide_scale(height));
-    lerp(settled, line.middle, ease(flight.clamp(0.0, 1.0)))
+/// One pair of a legend as it stands in one of the two layouts: where its right
+/// edge is, and how it is drawn.
+struct Placed {
+    hint: Hint,
+    edge: f32,
+    middle: f32,
+    size: LegendSize,
+}
+
+fn place_legend(hints: Vec<Hint>, right: f32, middle: f32, size: LegendSize) -> Vec<Placed> {
+    let mut at = right;
+    let mut placed = Vec::new();
+    for hint in hints.into_iter().rev() {
+        let width = legend_ink(std::slice::from_ref(&hint), &size);
+        placed.push(Placed {
+            hint,
+            edge: at,
+            middle,
+            size: LegendSize {
+                glyph: size.glyph,
+                label: size.label,
+                gap: size.gap,
+                step: size.step,
+            },
+        });
+        at -= width + size.step;
+    }
+    placed
+}
+
+fn mixed_size(a: &LegendSize, b: &LegendSize, t: f32) -> LegendSize {
+    LegendSize {
+        glyph: lerp(a.glyph, b.glyph, t),
+        label: lerp(a.label, b.label, t),
+        gap: lerp(a.gap, b.gap, t),
+        step: lerp(a.step, b.step, t),
+    }
+}
+
+/// The legend of the start screen and the legend of the menu, as one row.
+///
+/// Every pair has a place in each of the two layouts. A pair that is in both —
+/// the same button — travels from one place to the other and changes its word
+/// on the way, so *Panel* becomes *Return* on the very button that opened the
+/// menu. A pair in only one of them is faded in or out where it stands. `flight`
+/// is how far the menu is up, 0 to 1.
+pub fn build_legend(
+    start: Option<Legend>,
+    menu: Option<Legend>,
+    guide: &Guide,
+    flight: f32,
+    width: f32,
+    height: f32,
+    slots: &impl SlotLookup,
+) -> Scene {
+    let theme = theme();
+    let scale = guide_scale(height);
+    let t = ease(flight.clamp(0.0, 1.0));
+    let base = LegendSize {
+        glyph: START_HINT_GLYPH * scale,
+        label: START_HINT_LABEL * scale,
+        gap: START_HINT_GAP * scale,
+        step: START_HINT_STEP * scale,
+    };
+    let size_of = |size: &LegendSize| LegendSize {
+        glyph: size.glyph,
+        label: size.label,
+        gap: size.gap,
+        step: size.step,
+    };
+
+    let from = start
+        .map(|legend| {
+            let hints = searching_hints(legend.pad, legend.options, legend.friends, legend.search);
+            let (hints, size) = legend_that_fits_keeping_the_way_out(
+                hints,
+                &base,
+                (width - CORNER_INSET * scale * 2.0).max(0.0),
+            );
+            place_legend(
+                hints,
+                width - CORNER_INSET * scale,
+                height - corner_line(scale),
+                size,
+            )
+        })
+        .unwrap_or_default();
+    let to = menu
+        .map(|legend| {
+            let line = guide_legend_line(guide, width, height);
+            let hints = guide_hints(legend.pad, legend.options, legend.friends, legend.floating);
+            let (hints, size) = match line.room {
+                Some(room) => legend_that_fits_keeping_the_way_out(hints, &base, room),
+                None => (hints, size_of(&base)),
+            };
+            place_legend(hints, line.right, line.middle, size)
+        })
+        .unwrap_or_default();
+
+    let mut quads = Vec::new();
+    let mut texts = Vec::new();
+    let ink = |alpha: f32| {
+        (
+            theme.text.a(CORNER_INK * alpha),
+            theme.text_soft.a(CORNER_INK * alpha),
+        )
+    };
+    let mut taken = vec![false; to.len()];
+    for pair in &from {
+        let twin = to
+            .iter()
+            .enumerate()
+            .find(|(i, other)| !taken[*i] && other.hint.glyph == pair.hint.glyph);
+        match twin {
+            Some((i, other)) => {
+                taken[i] = true;
+                let edge = lerp(pair.edge, other.edge, t);
+                let middle = lerp(pair.middle, other.middle, t);
+                let size = mixed_size(&pair.size, &other.size, t);
+                if pair.hint.label == other.hint.label {
+                    let (g, l) = ink(1.0);
+                    legend_row(&mut quads, &mut texts, std::slice::from_ref(&pair.hint), slots, edge, middle, &size, g, l);
+                } else {
+                    // The button stays; the word under it changes.
+                    let (g, l) = ink(1.0 - t);
+                    legend_row(&mut quads, &mut texts, std::slice::from_ref(&pair.hint), slots, edge, middle, &size, g, l);
+                    let (g, l) = ink(t);
+                    let word_only = Hint { label: other.hint.label, glyph: "" };
+                    legend_row(&mut quads, &mut texts, std::slice::from_ref(&word_only), slots, edge, middle, &size, g, l);
+                }
+            }
+            None => {
+                let (g, l) = ink(1.0 - t);
+                legend_row(&mut quads, &mut texts, std::slice::from_ref(&pair.hint), slots, pair.edge, pair.middle, &pair.size, g, l);
+            }
+        }
+    }
+    for (i, pair) in to.iter().enumerate() {
+        if taken[i] {
+            continue;
+        }
+        let (g, l) = ink(t);
+        legend_row(&mut quads, &mut texts, std::slice::from_ref(&pair.hint), slots, pair.edge, pair.middle, &pair.size, g, l);
+    }
+    Scene { quads, texts }
 }
 
 /// Where the guide's button legend is written: the right-hand end of its row,

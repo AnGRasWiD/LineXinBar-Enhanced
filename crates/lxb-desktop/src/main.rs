@@ -7617,18 +7617,7 @@ impl Shell {
                         // The friends panel is a column down the right of this
                         // display, and both corners are underneath it. See
                         // [`ui::Corner::aside`].
-                        // The start screen's legend gives way to the menu's on the
-                        // same clock the menu's comes in on, so the two cross-fade.
-                        aside: if focused {
-                            let crossing = if self.guide.is_showing() {
-                                (self.guide.age() / ui::GUIDE_SLIDE).clamp(0.0, 1.0)
-                            } else {
-                                0.0
-                            };
-                            friends_open.max(crossing)
-                        } else {
-                            0.0
-                        },
+                        aside: if focused { friends_open } else { 0.0 },
                         // From the first frame of the flight to the last, the
                         // start screen is on its way to being a miniature in a
                         // frame, and its clock would be a second, tiny one
@@ -7660,7 +7649,7 @@ impl Shell {
                     // user's hands, and those act on the display holding
                     // control. A second screen showing its own bar is not the
                     // one they would move.
-                    if focused && panel.home_linear <= 0.0 { legend } else { None },
+                    None,
                 )
             };
             // Before anything else is done to it: the arrival is where the
@@ -7752,7 +7741,7 @@ impl Shell {
                         power: power_open,
                         time,
                         elsewhere: directions_elsewhere,
-                        legend: guide_legend,
+                        legend: None,
                         slots: &Slots {
                             gpu,
                             art,
@@ -7824,32 +7813,11 @@ impl Shell {
             // between the two is not seen; and not faded, because at the first
             // and the last frame the two are the same picture.
             if panel.home_linear > 0.0 {
-                // What is left of the start screen's legend while the menu's
-                // comes in on the same line.
-                let fading_legend = if focused {
-                    legend.map(|legend| {
-                        let crossing = if self.guide.is_showing() {
-                            (self.guide.age() / ui::GUIDE_SLIDE).clamp(0.0, 1.0)
-                        } else {
-                            1.0
-                        };
-                        let middle = ui::start_legend_middle(
-                            &self.guide,
-                            width as f32,
-                            height as f32,
-                            smoothstep(panel.home_linear),
-                        );
-                        (legend, 1.0 - crossing, middle)
-                    })
-                } else {
-                    None
-                };
                 let marks = ui::build_corner(
                     ui::Corner {
                         aside: if focused { friends_open } else { 0.0 },
                         ..corner
                     },
-                    fading_legend,
                     width as f32,
                     height as f32,
                     &Slots {
@@ -7861,6 +7829,27 @@ impl Shell {
                 );
                 scene.quads.extend(marks.quads);
                 scene.texts.extend(marks.texts);
+            }
+
+            // One legend for both screens: its pairs travel between the
+            // start screen's places and the menu's.
+            if focused {
+                let row = ui::build_legend(
+                    legend,
+                    guide_legend,
+                    &self.guide,
+                    smoothstep(panel.home_linear),
+                    width as f32,
+                    height as f32,
+                    &Slots {
+                        gpu,
+                        art,
+                        avatars,
+                        drained,
+                    },
+                );
+                scene.quads.extend(row.quads);
+                scene.texts.extend(row.texts);
             }
 
             // What is being installed, in the corner — drawn once, over the
