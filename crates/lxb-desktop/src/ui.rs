@@ -1092,6 +1092,10 @@ fn calm_surface(rect: [f32; 4], scale: f32, behind: f32, fade: f32) -> [Quad; 4]
     let mut surface = sidebar_surface(rect, scale, behind, fade);
     surface[0].color[3] = 0.0;
     surface[2].gloss = GLOSS_CALM;
+    // A slab as thick as the sidebar's bends the light along its top edge into
+    // a bright band, which on a card this small reads as a smear.
+    surface[2].thickness = 3.0 * scale;
+    surface[2].face_curve = 0.0;
     surface
 }
 
