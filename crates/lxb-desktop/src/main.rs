@@ -7803,7 +7803,11 @@ impl Shell {
                         // way, so there is no step at the moment the aim ends —
                         // the outline is only at `bar_rect` once the menu is
                         // fully gone, when it has faded out anyway.
-                        Some(lerp_rect(guide_highlight.unwrap_or(start_card_rect_here), bar_rect, home_here))
+                        // `home` runs 1 -> 0 on the way out, and `lerp_rect`
+                        // lands on `to` at t = 1, so the card is the `to` here:
+                        // at the start of the leave the outline is on the card
+                        // and it ends on the full-size `bar_rect`.
+                        Some(lerp_rect(bar_rect, guide_highlight.unwrap_or(start_card_rect_here), home_here))
                     } else {
                         Some(bar_rect)
                     };
