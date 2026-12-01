@@ -7244,7 +7244,19 @@ impl Shell {
             }
             let step = dt / HOME_FLIGHT;
             // The main window grows back while the column is still leaving.
-            let home_target = if menu_here && (self.guide.is_menu() || self.guide.aiming()) { 1.0 } else { 0.0 };
+            // The moment the menu is put away the outline starts landing on
+            // that window — see [`Guide::aiming`] — and the window begins
+            // easing open with it rather than waiting for the landing: the
+            // target is the whole remaining flight, aim plus leave, spread
+            // over the flight's own 300ms so it starts slowly and speeds up
+            // as it grows.
+            let home_target = if menu_here && self.guide.is_menu() {
+                1.0
+            } else if menu_here && self.guide.aiming() {
+                1.0 - ui::ease(self.guide.aim_gone() / guide::GUIDE_AIM)
+            } else {
+                0.0
+            };
             panel.home_linear = approach(panel.home_linear, home_target, step);
             // The wallpaper stays as it is in panel mode: no blur comes in.
             panel.blur_linear = approach(panel.blur_linear, 0.0, step);

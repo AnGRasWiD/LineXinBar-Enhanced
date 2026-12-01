@@ -1867,6 +1867,16 @@ impl Guide {
             .is_some_and(|at| at.elapsed().as_secs_f32() < GUIDE_AIM)
     }
 
+    /// How far the outline has gone on its way from the column to the window
+    /// that is about to grow, 0 standing on the column and 1 landed on the
+    /// window, or 0 when the menu is not leaving.
+    pub fn aim_gone(&self) -> f32 {
+        let Some(at) = self.closed_at else {
+            return 0.0;
+        };
+        (at.elapsed().as_secs_f32() / GUIDE_AIM).min(1.0)
+    }
+
 
     pub fn show_start_screen_over_app(&mut self) {
         self.mode = Some(Mode::BarOverApp);
