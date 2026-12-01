@@ -7825,18 +7825,26 @@ impl Shell {
                             ui::CARD_RADIUS * h / 1080.0 + (grow + 2.0) * h / 1080.0,
                         )
                     });
-                    // Entering, the outline starts on the card (mix = 1) and
-                    // only travels to the row once the window has shrunk into
-                    // its card — the reverse of the leave, where it travels to
-                    // the card first.
+                    // Entering, the outline shrinks with the window (mix = 1)
+                    // and travels to the row *while* the window is still
+                    // shrinking — mix follows the shrink itself — so it does
+                    // not wait for the window to land in its card. The leave
+                    // is the same motion the other way: mix stays on the card
+                    // while the window grows.
                     let on_cards =
                         self.guide.pane() == guide::Pane::Windows
                             || self.guide.aiming()
-                            || !self.guide.is_menu()
-                            || entering;
+                            || !self.guide.is_menu();
+                    let ball_target = if entering {
+                        1.0 - home_here
+                    } else if on_cards {
+                        1.0
+                    } else {
+                        0.0
+                    };
                     let mix = self
                         .guide
-                        .animate_ball([if on_cards { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0], dt)[0]
+                        .animate_ball([ball_target, 0.0, 0.0, 0.0], dt)[0]
                         .clamp(0.0, 1.0);
                     let blend = |a: f32, b: f32| a + (b - a) * mix;
                     let shown = match (side, card) {
