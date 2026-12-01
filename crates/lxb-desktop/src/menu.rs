@@ -1526,6 +1526,11 @@ pub const GLIDE_AT_REST: f32 = 0.5;
 impl Glide {
     /// One frame of the glide towards `target`.
     pub fn towards(&mut self, target: [f32; 4], dt: f32) -> [f32; 4] {
+        self.towards_at(target, dt, HIGHLIGHT_EASE_RATE)
+    }
+
+    /// The same, on a spring of its own stiffness: a lower `rate` glides longer.
+    pub fn towards_at(&mut self, target: [f32; 4], dt: f32, rate: f32) -> [f32; 4] {
         let Some(current) = self.at else {
             self.speed = [0.0; 4];
             self.at = Some(target);
@@ -1542,7 +1547,7 @@ impl Glide {
                 *from as f64,
                 *velocity as f64,
                 *to as f64,
-                HIGHLIGHT_EASE_RATE as f64,
+                rate as f64,
                 dt as f64,
             );
             (*slot, *velocity) = (at as f32, moving as f32);

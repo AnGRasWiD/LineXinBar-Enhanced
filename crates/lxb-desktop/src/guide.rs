@@ -824,7 +824,10 @@ impl Guide {
 
     /// One frame of the ball towards `target`.
     pub fn animate_ball(&mut self, target: [f32; 4], dt: f32) -> [f32; 4] {
-        self.ball.towards(target, dt)
+        // Slower on its way to the sidebar, where the eye follows it from the
+        // window it left; the way back to a window keeps the menu's own pace.
+        let rate = if target[0] < 0.5 { 11.0 } else { crate::menu::HIGHLIGHT_EASE_RATE };
+        self.ball.towards_at(target, dt, rate)
     }
 
     /// Forget where the ball was, so the next time the menu opens it appears on
