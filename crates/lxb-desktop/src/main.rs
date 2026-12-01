@@ -7773,6 +7773,8 @@ impl Shell {
                 {
                     let h = height as f32;
                     let age = self.guide.age();
+                    let home_here = smoothstep(panel.home_linear);
+                    let start_card_rect_here = start_card_rect;
                     let grow = 4.0;
                     let items = self.guide.items(closable);
                     let item = items.get(self.guide.selected_index(closable)).copied();
@@ -7784,8 +7786,18 @@ impl Shell {
                         )
                     });
                     // Leaving, the window it points at is the miniature itself,
-                    // growing back to full size.
-                    let card_rect = if self.guide.is_menu() || self.guide.aiming() { guide_highlight } else { Some(bar_rect) };
+                    // growing back to full size: the outline flies to the
+                    // start screen's rest rectangle first and then rides the
+                    // same lerp as the miniature, so it matches the growing
+                    // window's actual size every frame instead of arriving at
+                    // the full-size rectangle and only then catching up.
+                    let card_rect = if self.guide.is_menu() {
+                        guide_highlight
+                    } else if self.guide.aiming() {
+                        Some(lerp_rect(guide_highlight.unwrap_or(start_card_rect_here), bar_rect, home_here))
+                    } else {
+                        Some(bar_rect)
+                    };
                     let card = card_rect.map(|card| {
                         (
                             ui::grown(card, grow + 2.0, h),
