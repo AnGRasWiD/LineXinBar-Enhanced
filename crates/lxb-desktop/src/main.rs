@@ -7811,8 +7811,16 @@ impl Shell {
                     let leaving_from_card = !self.guide.is_menu()
                         && self.guide.is_showing()
                         && self.guide.ball_is_on_the_card();
-                    let card_rect = if self.guide.is_menu() && !entering {
+                    // The start screen's own card is the window that is
+                    // growing, so the outline on it is that window's rectangle,
+                    // not a point between it and the card: any blend towards
+                    // the card sits behind the window and reads as a delay.
+                    let on_start_card = self.guide.pane() == guide::Pane::Windows
+                        && guide_highlight == Some(start_card_rect_here);
+                    let card_rect = if self.guide.is_menu() && !entering && !on_start_card {
                         guide_highlight
+                    } else if on_start_card {
+                        Some(bar_rect)
                     } else if leaving_from_card || self.guide.is_menu() || self.guide.is_showing() {
                         // Still leaving: keep riding the same lerp the whole
                         // way, so there is no step at the moment the aim ends —
@@ -7842,7 +7850,7 @@ impl Shell {
                         self.guide.pane() == guide::Pane::Windows
                             || self.guide.aiming()
                             || !self.guide.is_menu();
-                    let ball_target = if entering {
+                    let ball_target = if entering && self.guide.pane() != guide::Pane::Windows {
                         1.0 - home_here
                     } else if on_cards {
                         1.0
