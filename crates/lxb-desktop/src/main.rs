@@ -7247,7 +7247,10 @@ impl Shell {
             // the hand-over from the column to it reads as one slow motion.
             let leaving_menu =
                 menu_here && (self.guide.aiming() || self.guide.leaving().is_some());
-            let step = dt / if leaving_menu { HOME_FLIGHT * 1.6 } else { HOME_FLIGHT };
+            // Entering stretches the same way, so the hand-over to the column
+            // is the exact reverse of the leave.
+            let entering_menu = menu_here && self.guide.is_menu() && panel.home_linear < 1.0;
+            let step = dt / if leaving_menu || entering_menu { HOME_FLIGHT * 1.6 } else { HOME_FLIGHT };
             // The main window grows back while the column is still leaving.
             // The moment the menu is put away the outline starts landing on
             // that window — see [`Guide::aiming`] — and the window begins
@@ -7796,9 +7799,14 @@ impl Shell {
                     // same lerp as the miniature, so it matches the growing
                     // window's actual size every frame instead of arriving at
                     // the full-size rectangle and only then catching up.
-                    let card_rect = if self.guide.is_menu() {
+                    // Entering the menu is the leave played backwards: while the
+                    // start screen is still shrinking into its card the outline
+                    // rides the same lerp as the window itself, shrinking with
+                    // it, and only then moves on to the column's row.
+                    let entering = self.guide.is_menu() && home_here < 1.0;
+                    let card_rect = if self.guide.is_menu() && !entering {
                         guide_highlight
-                    } else if self.guide.is_showing() {
+                    } else if self.guide.is_menu() || self.guide.is_showing() {
                         // Still leaving: keep riding the same lerp the whole
                         // way, so there is no step at the moment the aim ends —
                         // the outline is only at `bar_rect` once the menu is
@@ -7817,10 +7825,15 @@ impl Shell {
                             ui::CARD_RADIUS * h / 1080.0 + (grow + 2.0) * h / 1080.0,
                         )
                     });
+                    // Entering, the outline starts on the card (mix = 1) and
+                    // only travels to the row once the window has shrunk into
+                    // its card — the reverse of the leave, where it travels to
+                    // the card first.
                     let on_cards =
                         self.guide.pane() == guide::Pane::Windows
                             || self.guide.aiming()
-                            || !self.guide.is_menu();
+                            || !self.guide.is_menu()
+                            || entering;
                     let mix = self
                         .guide
                         .animate_ball([if on_cards { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0], dt)[0]
