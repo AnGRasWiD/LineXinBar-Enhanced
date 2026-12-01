@@ -1833,6 +1833,14 @@ impl Guide {
             // as a window card here: pressing it means going home, and the
             // start screen is the window that grows back.
             let resting = self.pane() == Pane::Windows && self.ball_is_on_the_card();
+            if resting {
+                // Already on the card the window will grow from: the ball has
+                // nowhere to go, so put it there at once instead of letting the
+                // spring ease towards it over the next frames — that easing is
+                // the delay between the window starting to grow and the ring
+                // starting to grow with it.
+                self.ball.towards([1.0, 0.0, 0.0, 0.0], 0.0);
+            }
             self.closed_at = Some(if resting {
                 now.checked_sub(std::time::Duration::from_secs_f32(GUIDE_AIM))
                     .unwrap_or(now)
@@ -1846,7 +1854,7 @@ impl Guide {
 
     /// Whether the ball has settled on the card half (mix = 1) — not merely
     /// stopped moving, which a ball still easing towards the column also is.
-    fn ball_is_on_the_card(&self) -> bool {
+    pub fn ball_is_on_the_card(&self) -> bool {
         self.ball.at().is_some_and(|at| at[0] > 0.5) && !self.ball.is_moving()
     }
 
