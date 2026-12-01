@@ -2417,3 +2417,6 @@ date-long-month-oct = अक्टूबर
 date-long-month-nov = नवंबर
 date-long-month-dec = दिसंबर
 date-long = { $weekday }, { $day } { $month } { $year }
+
+# The corner of the display: the time alone.
+clock-corner-time = { $time }

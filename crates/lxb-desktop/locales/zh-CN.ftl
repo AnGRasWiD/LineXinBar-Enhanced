@@ -2239,3 +2239,6 @@ date-long-month-oct = 十月
 date-long-month-nov = 十一月
 date-long-month-dec = 十二月
 date-long = { $year }年{ $month }{ $day }日 { $weekday }
+
+# The corner of the display: the time alone.
+clock-corner-time = { $time }

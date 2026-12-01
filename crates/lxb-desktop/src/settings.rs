@@ -15319,8 +15319,8 @@ mod tests {
             load_from(Some(path), no_file);
             assert_eq!(in_force(), (Language::System, Clock::FromLanguage));
             assert_eq!(i18n::spoken(), Language::American);
-            assert_eq!(crate::corner_clock(10, 12, 12, 0), "10/12 12:00 PM");
-            assert_eq!(crate::corner_clock(10, 12, 20, 10), "10/12 8:10 PM");
+            assert_eq!(crate::corner_clock(10, 12, 12, 0), "12:00 PM");
+            assert_eq!(crate::corner_clock(10, 12, 20, 10), "8:10 PM");
 
             // No config directory to look in, a file that cannot be read, and
             // one that is not a settings file at all are no choice either.
@@ -15335,7 +15335,7 @@ mod tests {
             stale();
             load_from(Some(path), |_| Ok("language = = \"pl\"".to_string()));
             assert_eq!(in_force(), (Language::System, Clock::FromLanguage));
-            assert_eq!(crate::corner_clock(10, 12, 12, 0), "10/12 12:00 PM");
+            assert_eq!(crate::corner_clock(10, 12, 12, 0), "12:00 PM");
 
             // The British session, and one that names no language at all,
             // read the day first on the twenty-four hour clock.
@@ -15344,7 +15344,7 @@ mod tests {
                 stale();
                 load_from(Some(path), no_file);
                 assert_eq!(i18n::spoken(), Language::British, "{said}");
-                assert_eq!(crate::corner_clock(10, 12, 12, 0), "12/10 12:00", "{said}");
+                assert_eq!(crate::corner_clock(10, 12, 12, 0), "12:00", "{said}");
             }
 
             // And a file that says what somebody chose outranks the session,
@@ -15352,13 +15352,13 @@ mod tests {
             i18n::set_session(session("en_US.UTF-8"));
             load_from(Some(path), |_| Ok("language = \"en-GB\"\n".to_string()));
             assert_eq!(i18n::preference(), Language::British);
-            assert_eq!(crate::corner_clock(10, 12, 12, 0), "12/10 12:00");
+            assert_eq!(crate::corner_clock(10, 12, 12, 0), "12:00");
             i18n::set_session(session("en_GB.UTF-8"));
             load_from(Some(path), |_| {
                 Ok("language = \"system\"\nclock = \"12-hour\"\n".to_string())
             });
             assert_eq!(in_force(), (Language::System, Clock::TwelveHour));
-            assert_eq!(crate::corner_clock(10, 12, 12, 0), "12/10 12:00 PM");
+            assert_eq!(crate::corner_clock(10, 12, 12, 0), "12:00 PM");
 
             i18n::set_session(|_| None);
             i18n::set(Language::British);

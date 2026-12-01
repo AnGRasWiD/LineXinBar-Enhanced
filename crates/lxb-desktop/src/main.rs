@@ -48248,9 +48248,8 @@ fn wall_clock() -> Option<String> {
 /// machine's clock — `month` 1 to 12, `hour` 0 to 23 — which is what lets a
 /// test say what noon on the twelfth of October looks like.
 fn corner_clock(month: u32, day: u32, hour: u32, minute: u32) -> String {
-    crate::message!("clock-corner",
-        "month" => month.to_string(),
-        "day" => day.to_string(),
+    let _ = (month, day);
+    crate::message!("clock-corner-time",
         "time" => i18n::time_of_day(hour, minute),
     )
 }

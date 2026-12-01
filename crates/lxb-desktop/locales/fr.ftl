@@ -2421,3 +2421,6 @@ date-long-month-oct = octobre
 date-long-month-nov = novembre
 date-long-month-dec = décembre
 date-long = { $weekday } { $day } { $month } { $year }
+
+# The corner of the display: the time alone.
+clock-corner-time = { $time }
