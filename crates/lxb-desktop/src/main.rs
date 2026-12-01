@@ -7804,9 +7804,16 @@ impl Shell {
                     // rides the same lerp as the window itself, shrinking with
                     // it, and only then moves on to the column's row.
                     let entering = self.guide.is_menu() && home_here < 1.0;
+                    // Leaving from a card — the outline already on the start
+                    // screen or a window — the outline rides the growing window
+                    // from the very first frame of the leave, on the same lerp
+                    // as the window itself, instead of waiting out the aim.
+                    let leaving_from_card = !self.guide.is_menu()
+                        && self.guide.is_showing()
+                        && self.guide.ball_is_on_the_card();
                     let card_rect = if self.guide.is_menu() && !entering {
                         guide_highlight
-                    } else if self.guide.is_menu() || self.guide.is_showing() {
+                    } else if leaving_from_card || self.guide.is_menu() || self.guide.is_showing() {
                         // Still leaving: keep riding the same lerp the whole
                         // way, so there is no step at the moment the aim ends —
                         // the outline is only at `bar_rect` once the menu is
