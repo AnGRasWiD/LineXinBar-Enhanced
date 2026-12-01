@@ -24680,8 +24680,12 @@ impl Shell {
         control.let_this_window_be_seen(id, u32::from(seen));
     }
 
-    /// Keep Valve's updater behind the shell. The Flatpak wrapper also uses
-    /// Zenity for warnings that need to be acknowledged before Steam starts.
+    /// Keep Valve's updater behind the shell.
+    ///
+    /// The window is `zenity` on both paths, but what it shows is not: on the
+    /// distribution's launcher it is only the unpack's progress bar, and on the
+    /// Flatpak it is that bar *and* the questions `steamdeps` asks. Which of
+    /// the two is wanted is decided in [`steam::Steam::hide_setup_zenity`].
     fn sync_steam_setup_windows(&mut self) {
         let wanted = [self.steam.hide_setup_zenity(), self.steam.setting_up()];
         // The bootstrapper's window is let go of a moment after the setup says

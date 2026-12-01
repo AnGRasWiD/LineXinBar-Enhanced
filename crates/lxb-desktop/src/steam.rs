@@ -1394,6 +1394,30 @@ pub fn what_the_install_needs(said: &str) -> &'static str {
     }
 }
 
+/// Whether the window the bootstrapper is showing right now may be taken off
+/// the screen.
+///
+/// The window is the same one either way — `zenity`, driven by `steam.sh` —
+/// but what it is showing is not. On the distribution's launcher it is only
+/// ever the progress bar of the unpack, whose one question is answered before
+/// it is asked (see the desktop crate's `confirm-debian-steam.sh`), so it is
+/// hidden through the whole of the setup.
+///
+/// The Flatpak is the runtime's own zenity, and there it is both: the progress
+/// of the unpack, and the questions `steamdeps` asks about packages — which
+/// somebody has to read and answer. So it is hidden on the steps that only
+/// count, and let through on the steps that can ask. Left visible through the
+/// unpack, it is a full-sized window on a compositor that maximises everything,
+/// and a window behind the shell's start screen, which is what put the progress
+/// bar inside the start screen's own picture in the menu.
+fn the_bootstrappers_window_may_be_hidden(flatpak: bool, step: &lxb_steam::setup::Step) -> bool {
+    if !flatpak {
+        return true;
+    }
+    !matches!(step.said.as_str(), "Checking what Steam needs")
+        && !step.said.contains("Select Install")
+}
+
 /// How one game's journey on or off the disk ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ended {
@@ -3767,10 +3791,25 @@ impl Steam {
         self.setting_up.is_some()
     }
 
+    /// Whether the window Valve's bootstrapper shows while it works has to be
+    /// kept off the screen at this moment.
+    ///
+    /// Asked once a pass, and the answer is the compositor's instruction: the
+    /// window it is about is `zenity`, which the bootstrapper pipes its
+    /// progress into and which the shell cannot talk it out of. See
+    /// [`SETUP_WINDOW_NAME`] in the desktop crate.
     pub fn hide_setup_zenity(&self) -> bool {
-        self.setting_up()
-            && !matches!(self.client.client_at(), Some(lxb_steam::client::Where::Flatpak))
-            && !self.client.client_needs_setup_confirmation()
+        let Some(step) = self.setting_up.as_ref() else {
+            return false;
+        };
+        !self.client.client_needs_setup_confirmation()
+            && the_bootstrappers_window_may_be_hidden(
+                matches!(
+                    self.client.client_at(),
+                    Some(lxb_steam::client::Where::Flatpak)
+                ),
+                step,
+            )
     }
 
     /// Take the panel down and leave the install running.
@@ -5327,6 +5366,49 @@ mod tests {
         assert_eq!(on("Unpacking Steam", None), Some("Unpacking Steam"));
         // And the stages that are not a package's own say the same either way.
         assert_eq!(on("Finishing up", Some(Part::Runtime)), Some("Finishing up"));
+    }
+
+    /// The bootstrapper's window is hidden while it counts, and let through
+    /// while it can ask — but only for the Flatpak, where it is the runtime's
+    /// own zenity and `steamdeps` asks through it.
+    ///
+    /// Seen on a first start of the Flatpak: the window was on the screen while
+    /// it unpacked the runtime, once full-sized over everything and once inside
+    /// the start screen's own picture in the menu. See
+    /// [`the_bootstrappers_window_may_be_hidden`].
+    #[test]
+    fn the_bootstrappers_window_is_hidden_while_it_only_counts() {
+        let step = |said: &str| lxb_steam::setup::Step {
+            said: said.to_string(),
+            percent: None,
+            part: None,
+        };
+        for said in [
+            "Downloading Steam",
+            "Unpacking Steam",
+            "Installing Steam",
+            "Finishing up",
+        ] {
+            assert!(
+                the_bootstrappers_window_may_be_hidden(true, &step(said)),
+                "{said} is a bar, and a bar does not have to be read"
+            );
+        }
+        for said in [
+            "Checking what Steam needs",
+            "Select Install in the Steam installer window to continue.",
+        ] {
+            assert!(
+                !the_bootstrappers_window_may_be_hidden(true, &step(said)),
+                "{said} is a question, and a hidden question is a stall"
+            );
+        }
+        // The distribution's launcher asks nothing through it: its one
+        // question is answered by the stand-in zenity before it is shown.
+        assert!(the_bootstrappers_window_may_be_hidden(
+            false,
+            &step("Checking what Steam needs")
+        ));
     }
 
     /// The bar and the lights stand in the same place, so the panel does not
