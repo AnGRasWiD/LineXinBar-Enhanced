@@ -1829,7 +1829,9 @@ impl Guide {
             // nothing for it to travel to, so the wait for it is skipped —
             // the window it is on is the one that grows back, and holding the
             // leave for a journey that has already happened is what read as
-            // the ring lagging behind the window.
+            // the ring lagging behind the window. The start-screen card counts
+            // as a window card here: pressing it means going home, and the
+            // start screen is the window that grows back.
             let resting = self.pane() == Pane::Windows && self.ball_is_on_the_card();
             self.closed_at = Some(if resting {
                 now.checked_sub(std::time::Duration::from_secs_f32(GUIDE_AIM))
@@ -1847,6 +1849,7 @@ impl Guide {
     fn ball_is_on_the_card(&self) -> bool {
         self.ball.at().is_some_and(|at| at[0] > 0.5) && !self.ball.is_moving()
     }
+
 
     /// How far the column has gone on its way out, 0 standing and 1 gone, or
     /// `None` when it is not leaving. The eased half of the same flight the

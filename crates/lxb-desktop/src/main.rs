@@ -35544,8 +35544,12 @@ impl Shell {
             Some(card) => self.activate_window(card.id),
             // Past the windows: the start-screen card. Home is the bar — over
             // the running application when there is one, plainly otherwise.
-            // Either way the shell keeps the display.
-            None => self.guide.dismiss(app_running),
+            // Either way the shell keeps the display. Closing goes through
+            // `close` here as well when there is nothing running, so the aim
+            // is skipped for a card already chosen — the same as for any
+            // window card.
+            None if app_running => self.guide.dismiss(true),
+            None => self.guide.close(),
         }
         self.answer_choice(ChosenFeedback::Kept, Screen::Guide);
     }
