@@ -515,12 +515,13 @@ const TRANSPORT_FLIGHT: f32 = 0.12;
 /// screen, which reads as a fault rather than as two answers.
 const ARRIVING_FLIGHT: f32 = MEDIA_FLIGHT;
 
-/// How long the column takes to leave once the menu is put away: the time it
-/// takes to come in, so the two read as one movement and its reverse.
-pub const GUIDE_CLOSE: f32 = 0.28;
 /// How long the outline takes to land on the window the menu is going back to,
 /// before that window grows and the column leaves.
 pub const GUIDE_AIM: f32 = 0.18;
+/// How long the whole entrance takes, the last row of the column included.
+pub const GUIDE_ENTRANCE: f32 = 0.9;
+/// And how long it takes to run all of that backwards on the way out.
+pub const GUIDE_LEAVE: f32 = 0.45;
 
 /// One card of the install queue: what it says, and where it is in its own
 /// coming and going.
@@ -575,7 +576,7 @@ pub struct Guide {
     /// When the menu was last opened; drives the slide-in animation.
     opened_at: Option<Instant>,
     /// When the menu began to close, while it is on its way out. The column
-    /// goes the way it came — sliding off to the left — over [`GUIDE_CLOSE`],
+    /// goes the way it came — sliding off to the left — over [`GUIDE_LEAVE`],
     /// and it is drawn until it has: nothing on screen vanishes before its
     /// transition has ended.
     closed_at: Option<Instant>,
@@ -712,11 +713,14 @@ impl Guide {
     /// the first: everything that slides, fades or lifts with the menu's age
     /// does so on the way out as well, without being told.
     pub fn age(&self) -> f32 {
+        // The entrance runs far longer than the column's slide: its rows arrive
+        // one after another. Leaving plays all of it backwards, from where the
+        // last row stands, or what was settled would jump on the first frame.
         if self.aiming() {
-            return GUIDE_CLOSE;
+            return GUIDE_ENTRANCE;
         }
         if let Some(gone) = self.leaving() {
-            return GUIDE_CLOSE * (1.0 - gone);
+            return GUIDE_ENTRANCE * (1.0 - gone);
         }
         // Put away and finished leaving: nothing of the column is left, and it
         // must not come back for the one frame between "still showing" and
@@ -1834,7 +1838,7 @@ impl Guide {
     /// column comes in on, run the other way.
     pub fn leaving(&self) -> Option<f32> {
         let at = self.closed_at?;
-        let gone = (at.elapsed().as_secs_f32() - GUIDE_AIM).max(0.0) / GUIDE_CLOSE;
+        let gone = (at.elapsed().as_secs_f32() - GUIDE_AIM).max(0.0) / GUIDE_LEAVE;
         (gone < 1.0).then_some(gone)
     }
 
@@ -4049,13 +4053,13 @@ mod tests {
         assert!(guide.is_menu() && guide.is_showing());
         assert!(guide.leaving().is_none());
         let settled = guide.age();
-        assert!(settled > GUIDE_CLOSE, "long since in");
+        assert!(settled > GUIDE_ENTRANCE, "long since in");
 
         guide.close();
         assert!(!guide.is_menu(), "a press is no longer answered by the menu");
         assert!(guide.is_showing(), "but it is still drawn, on its way out");
         let first = guide.age();
-        assert!(first > GUIDE_CLOSE * 0.9, "it leaves from where it stood: {first}");
+        assert!(first > GUIDE_ENTRANCE * 0.9, "it leaves from where it stood: {first}");
         assert!(guide.aiming(), "first the outline lands on its window");
         std::thread::sleep(std::time::Duration::from_millis(
             (GUIDE_AIM * 1000.0) as u64 + 120,
@@ -4063,7 +4067,9 @@ mod tests {
         assert!(!guide.aiming());
         let part = guide.age();
         assert!(part < first && part > 0.0, "and the age runs back: {first} -> {part}");
-        std::thread::sleep(std::time::Duration::from_millis(250));
+        std::thread::sleep(std::time::Duration::from_millis(
+            (GUIDE_LEAVE * 1000.0) as u64,
+        ));
         assert!(!guide.is_showing(), "gone once the flight is over");
         assert!(guide.leaving().is_none());
     }
