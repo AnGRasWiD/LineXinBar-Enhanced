@@ -521,7 +521,12 @@ pub const GUIDE_AIM: f32 = 0.18;
 /// How long the whole entrance takes, the last row of the column included.
 pub const GUIDE_ENTRANCE: f32 = 0.9;
 /// And how long it takes to run all of that backwards on the way out.
-pub const GUIDE_LEAVE: f32 = 0.45;
+pub const GUIDE_LEAVE: f32 = 0.4;
+/// How much of that goes to the rows going out; the rest is the column's slide.
+const ROWS_SHARE_OF_LEAVING: f32 = 0.4;
+/// The column's own slide, which is what `age` is measured against once the
+/// rows are out.
+const GUIDE_SLIDE_SECS: f32 = 0.28;
 
 /// One card of the install queue: what it says, and where it is in its own
 /// coming and going.
@@ -720,7 +725,15 @@ impl Guide {
             return GUIDE_ENTRANCE;
         }
         if let Some(gone) = self.leaving() {
-            return GUIDE_ENTRANCE * (1.0 - gone);
+            // Run backwards on one clock: the rows go first, quickly, down to
+            // the point where only the column's own slide is left, and that
+            // slide then plays out beside the window growing back.
+            let rows = ROWS_SHARE_OF_LEAVING;
+            return if gone < rows {
+                GUIDE_ENTRANCE + (GUIDE_SLIDE_SECS - GUIDE_ENTRANCE) * (gone / rows)
+            } else {
+                GUIDE_SLIDE_SECS * (1.0 - (gone - rows) / (1.0 - rows))
+            };
         }
         // Put away and finished leaving: nothing of the column is left, and it
         // must not come back for the one frame between "still showing" and

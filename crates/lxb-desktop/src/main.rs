@@ -20502,7 +20502,11 @@ impl Shell {
                 self.show_steam_panel();
             }
             menu::Command::LauncherSetupInBackground => {
-                self.close_dialog();
+                // Only the panel goes. What it was watching carries on behind
+                // the bar, and the install it is part of has to stay in hand:
+                // dropping it here left a Flatpak that finished with nobody to
+                // take the next step, and the client was never fetched.
+                self.dialog.close();
             }
             menu::Command::SteamSetupInBackground => {
                 self.steam.let_the_setup_run_in_the_background();
@@ -32146,7 +32150,13 @@ impl Shell {
                 return;
             }
         }
-        if self.steam.needs_device_rules() && settings::remind_about_steam_device_rules() {
+        // Asked only once Steam itself is in place and somebody is opening it,
+        // never while it is still being installed, and never again after
+        // "don't remind me".
+        if offer_choice_done_installing(&self.steam)
+            && self.steam.needs_device_rules()
+            && settings::remind_about_steam_device_rules()
+        {
             self.offer_steam_devices(true);
             return;
         }
@@ -48234,6 +48244,12 @@ fn local_time() -> Option<libc::tm> {
 /// which is what lets them be drawn in the same material as the marks beside
 /// them; `i18n::tests::every_clock_format_is_drawn_from_the_corners_set` is
 /// what holds every language and both clocks to it.
+/// Whether Steam's own client is installed and not being set up, which is what
+/// the question about the input rules waits for.
+fn offer_choice_done_installing(steam: &steam::Steam) -> bool {
+    steam.has_client() && !steam.setting_up() && !steam.needs_client_setup()
+}
+
 fn wall_clock() -> Option<String> {
     let tm = local_time()?;
     Some(corner_clock(

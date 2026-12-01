@@ -755,6 +755,7 @@ const GLOSS_QUIET: f32 = 0.45;
 const DEPTH_SIDEBAR: f32 = 15.0;
 const FROST_SIDEBAR: f32 = 0.46;
 const GLOSS_SIDEBAR: f32 = 0.66;
+const GLOSS_CALM: f32 = 0.12;
 const CURVE_SIDEBAR: f32 = 1.0;
 const SIDEBAR_STAIN: f32 = 0.38;
 /// The light beneath that glass. These are deliberately quiet; their job is
@@ -1082,6 +1083,16 @@ fn sidebar_surface([x, y, w, h]: [f32; 4], scale: f32, behind: f32, fade: f32) -
             ..Quad::default()
         },
     ]
+}
+
+/// The same glass without the highlight laid over its top edge, for the small
+/// slabs that stand over the wallpaper — the notifications and the download
+/// cards — where that highlight read as a smear.
+fn calm_surface(rect: [f32; 4], scale: f32, behind: f32, fade: f32) -> [Quad; 4] {
+    let mut surface = sidebar_surface(rect, scale, behind, fade);
+    surface[0].color[3] = 0.0;
+    surface[2].gloss = GLOSS_CALM;
+    surface
 }
 
 /// The rules, in the same coordinates: one above each row where the column
@@ -14522,7 +14533,7 @@ pub fn build_toasts(cards: &[ToastCard], width: f32, height: f32, behind: f32) -
         // exactly where a context menu puts its title.
         scene
             .quads
-            .extend(sidebar_surface(rect, scale, behind, alpha));
+            .extend(calm_surface(rect, scale, behind, alpha));
 
         // Beside the words at one size, whatever was said. Measured off the
         // height a one-line bubble has rather than off this card's, because a
@@ -14726,7 +14737,7 @@ pub fn push_toast_overflow(
     let rect = toast_overflow_rect(cards, width, height, arrived);
     let alpha = ease(arrived.clamp(0.0, 1.0));
     scene.hide_text_behind(rect);
-    scene.quads.extend(sidebar_surface(rect, scale, behind, alpha));
+    scene.quads.extend(calm_surface(rect, scale, behind, alpha));
     let mark = rect[3] * 0.30;
     scene.quads.push(icon_quad(
         slots.glyph(icons::ADD),
@@ -15402,7 +15413,7 @@ fn push_queue_overflow(
         side,
     ];
     scene.hide_text_behind(rect);
-    scene.quads.extend(sidebar_surface(rect, scale, behind, alpha));
+    scene.quads.extend(calm_surface(rect, scale, behind, alpha));
     let mark = rect[3] * 0.30;
     scene.quads.push(icon_quad(
         slots.glyph(icons::ADD),
@@ -15471,7 +15482,7 @@ fn push_queue_count(
         return;
     }
     scene.hide_text_behind(rect);
-    scene.quads.extend(sidebar_surface(rect, scale, behind, alpha));
+    scene.quads.extend(calm_surface(rect, scale, behind, alpha));
 
     // The plus above the number, both on the badge's middle.
     let mark = rect[3] * 0.30;
@@ -15678,7 +15689,7 @@ fn push_corner_card(
     let pad = TOAST_PAD * scale;
     scene
         .quads
-        .extend(sidebar_surface(rect, scale, behind, alpha));
+        .extend(calm_surface(rect, scale, behind, alpha));
 
     let icon = rect[3] * ARRIVING_ICON;
     let icon_x = rect[0] + pad;
