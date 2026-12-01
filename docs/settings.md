@@ -10,6 +10,7 @@
 - [Storage](#storage)
 - [System](#system)
 - [Bluetooth](#bluetooth)
+- [Privacy](#privacy)
 
 ## Appearance
 
@@ -2004,3 +2005,27 @@ A radio that will not come on says why, instead of flipping back with no
 explanation: a hardware switch is blocking it, the system has blocked it, the
 Bluetooth service is not running, or the service rejected the request — and the
 last of those points at the system log.
+
+## Privacy
+
+```
+Settings > Privacy  >  Show all sensitive information  >  On
+                       Account names                  >  On
+                       Steam friends                  >  On
+                       Steam notification details     >  On
+                       Location details               >  On
+                       Network                        >  On
+                       Bluetooth                      >  On
+```
+
+How much of the machine's private business LineXinBar shows: the account names
+beside the launchers, the Steam friends list, whether a Steam message says who
+sent it and what it says, where the machine is, the networks it is on, and the
+Bluetooth devices around it.
+
+Everything is shown by default. Each switch hides its own one thing, and the
+choice is remembered. **Show all sensitive information** is the master switch,
+and turning it off hides all of them at once.
+
+A hidden detail can be shown for the moment from where it lives, with **Show**,
+and stays visible until it is hidden again or the session ends.
