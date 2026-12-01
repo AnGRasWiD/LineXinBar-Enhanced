@@ -517,14 +517,14 @@ const ARRIVING_FLIGHT: f32 = MEDIA_FLIGHT;
 
 /// How long the outline takes to land on the window the menu is going back to,
 /// before that window grows and the column leaves.
-pub const GUIDE_AIM: f32 = 0.18;
+pub const GUIDE_AIM: f32 = 0.16;
 /// How long the whole entrance takes, the last row of the column included.
-pub const GUIDE_ENTRANCE: f32 = 0.75;
+pub const GUIDE_ENTRANCE: f32 = 0.73;
 /// And how long it takes to run all of that backwards on the way out.
-pub const GUIDE_LEAVE: f32 = 0.45;
+pub const GUIDE_LEAVE: f32 = 0.43;
 /// The column's own slide off to the left, on its own clock from the moment
 /// the menu is put away.
-const GUIDE_SLIDE_SECS: f32 = 0.24;
+const GUIDE_SLIDE_SECS: f32 = 0.22;
 
 
 /// One card of the install queue: what it says, and where it is in its own

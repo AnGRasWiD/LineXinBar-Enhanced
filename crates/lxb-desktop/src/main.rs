@@ -7250,7 +7250,7 @@ impl Shell {
             // Entering stretches the same way, so the hand-over to the column
             // is the exact reverse of the leave.
             let entering_menu = menu_here && self.guide.is_menu() && panel.home_linear < 1.0;
-            let step = dt / if leaving_menu || entering_menu { HOME_FLIGHT * 1.4 } else { HOME_FLIGHT };
+            let step = dt / if leaving_menu || entering_menu { HOME_FLIGHT * 1.33 } else { HOME_FLIGHT };
             // The main window grows back while the column is still leaving.
             // The moment the menu is put away the outline starts landing on
             // that window — see [`Guide::aiming`] — and the window begins
