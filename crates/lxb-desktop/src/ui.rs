@@ -9872,10 +9872,25 @@ pub fn arrive_from_depth(scene: &mut Scene, width: f32, height: f32, arrival: f3
         near,
         [width * 0.5 * (1.0 - near), height * 0.5 * (1.0 - near)],
     );
-    // The ink rides the same ramp as the movement, only finished sooner: a fade
-    // held to a straight line under an eased approach is a screen whose opacity
-    // and whose distance disagree about where it has got to.
-    scene.fade(ease(arrival / ARRIVAL_LIT_BY));
+    scene.fade(arrival_ink(arrival));
+}
+
+/// How lit a screen that is still arriving is, 0 at the back and 1 arrived.
+///
+/// The ink rides the same ramp as the movement, only finished sooner: a fade
+/// held to a straight line under an eased approach is a screen whose opacity
+/// and whose distance disagree about where it has got to. That is why this is
+/// finished at [`ARRIVAL_LIT_BY`] of the journey rather than at its end.
+///
+/// Split out of [`arrive_from_depth`] for the one row that is drawn *beside*
+/// the bar rather than into it: the legend is one legend for two screens, so it
+/// is built after the arrival has already been applied to the scene, and it has
+/// to be given the arrival's fade itself. Without it the row is the one thing
+/// on the shell's first frames that is at its settled size and its settled
+/// brightness while everything it names is still far back and unlit — words
+/// over the handoff wallpaper and nothing else.
+pub fn arrival_ink(arrival: f32) -> f32 {
+    ease(arrival.clamp(0.0, 1.0) / ARRIVAL_LIT_BY)
 }
 
 /// How large the arriving screen is drawn, as a share of its settled size.
@@ -28802,6 +28817,25 @@ mod tests {
                 [want.x, want.y, want.size, want.color[3]]
             );
         }
+    }
+
+    /// The row drawn beside the bar takes the arrival's fade from this, so it
+    /// is dark while the bar is far back and lit by the time the bar is — the
+    /// legend at the shell's first frames being words over a wallpaper.
+    #[test]
+    fn the_ink_beside_the_bar_rides_the_bars_own_ramp() {
+        assert_eq!(arrival_ink(0.0), 0.0, "a row showing on an unlit screen");
+        assert_eq!(arrival_ink(1.0), 1.0);
+        // Lit by the time the bar is, which is before the bar has landed.
+        assert_eq!(arrival_ink(ARRIVAL_LIT_BY), 1.0);
+        assert!(arrival_ink(ARRIVAL_LIT_BY / 2.0) > 0.0);
+        // And the same number the bar's own ink is faded by, read off the
+        // drawing rather than off the ramp.
+        let lattice = cross();
+        let mut scene = focused(&lattice, 1920.0, 1080.0, &AllSlots);
+        arrive_from_depth(&mut scene, 1920.0, 1080.0, 0.4);
+        let bar = scene.quads.iter().map(|quad| quad.fade).fold(0.0f32, f32::max);
+        assert_eq!(bar, arrival_ink(0.4));
     }
 
     /// One journey forward, never a step back — and the ink leads the

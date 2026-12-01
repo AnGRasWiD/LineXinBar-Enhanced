@@ -7909,7 +7909,7 @@ impl Shell {
             // One legend for both screens: its pairs travel between the
             // start screen's places and the menu's.
             if focused {
-                let row = ui::build_legend(
+                let mut row = ui::build_legend(
                     legend,
                     guide_legend,
                     &self.guide,
@@ -7923,6 +7923,14 @@ impl Shell {
                         drained,
                     },
                 );
+                // The row stands outside the bar's own arrival, because it is
+                // one row for two screens and is built after the scene has
+                // already been carried through it — see
+                // [`ui::arrive_from_depth`]. So it takes the arrival's fade
+                // itself: on the shell's first frames, until the icons land and
+                // the bar comes forward, this is the only thing on the display
+                // and the wallpaper is the only thing under it.
+                row.fade(ui::arrival_ink(panel.arrival_linear));
                 scene.quads.extend(row.quads);
                 scene.texts.extend(row.texts);
             }
