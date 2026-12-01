@@ -7242,7 +7242,12 @@ impl Shell {
             if menu_here {
                 panel.home_rect = start_card_rect;
             }
-            let step = dt / HOME_FLIGHT;
+            // Leaving the menu takes a touch longer than everything else that
+            // uses this flight: the window grows back over a longer stretch so
+            // the hand-over from the column to it reads as one slow motion.
+            let leaving_menu =
+                menu_here && (self.guide.aiming() || self.guide.leaving().is_some());
+            let step = dt / if leaving_menu { HOME_FLIGHT * 1.6 } else { HOME_FLIGHT };
             // The main window grows back while the column is still leaving.
             // The moment the menu is put away the outline starts landing on
             // that window — see [`Guide::aiming`] — and the window begins
