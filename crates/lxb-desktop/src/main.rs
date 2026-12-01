@@ -7798,7 +7798,11 @@ impl Shell {
                     // the full-size rectangle and only then catching up.
                     let card_rect = if self.guide.is_menu() {
                         guide_highlight
-                    } else if self.guide.aiming() {
+                    } else if self.guide.is_showing() {
+                        // Still leaving: keep riding the same lerp the whole
+                        // way, so there is no step at the moment the aim ends —
+                        // the outline is only at `bar_rect` once the menu is
+                        // fully gone, when it has faded out anyway.
                         Some(lerp_rect(guide_highlight.unwrap_or(start_card_rect_here), bar_rect, home_here))
                     } else {
                         Some(bar_rect)
