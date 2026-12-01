@@ -1826,8 +1826,11 @@ impl Guide {
             self.remembered = self.selected.or(self.remembered);
             let now = Instant::now();
             // With the outline already resting on a window card there is
-            // nothing for it to travel to, so the wait for it is skipped.
-            let resting = self.pane() == Pane::Windows && !self.ball.is_moving();
+            // nothing for it to travel to, so the wait for it is skipped —
+            // the window it is on is the one that grows back, and holding the
+            // leave for a journey that has already happened is what read as
+            // the ring lagging behind the window.
+            let resting = self.pane() == Pane::Windows && self.ball_is_on_the_card();
             self.closed_at = Some(if resting {
                 now.checked_sub(std::time::Duration::from_secs_f32(GUIDE_AIM))
                     .unwrap_or(now)
@@ -1837,6 +1840,12 @@ impl Guide {
         }
         self.mode = Some(Mode::Bar);
         self.power = None;
+    }
+
+    /// Whether the ball has settled on the card half (mix = 1) — not merely
+    /// stopped moving, which a ball still easing towards the column also is.
+    fn ball_is_on_the_card(&self) -> bool {
+        self.ball.at().is_some_and(|at| at[0] > 0.5) && !self.ball.is_moving()
     }
 
     /// How far the column has gone on its way out, 0 standing and 1 gone, or

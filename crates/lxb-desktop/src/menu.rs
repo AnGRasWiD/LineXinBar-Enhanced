@@ -1567,6 +1567,11 @@ impl Glide {
     pub fn is_moving(&self) -> bool {
         self.moving
     }
+
+    /// Where the glide stands, or `None` before it has anywhere to be.
+    pub fn at(&self) -> Option<[f32; 4]> {
+        self.at
+    }
 }
 
 /// Whether a rectangle on a spring is where it is going: every edge within
