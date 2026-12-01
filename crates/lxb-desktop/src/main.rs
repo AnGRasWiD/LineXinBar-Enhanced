@@ -7764,7 +7764,7 @@ impl Shell {
                     let grow = 4.0;
                     let items = self.guide.items(closable);
                     let item = items.get(self.guide.selected_index(closable)).copied();
-                    let side_x = ui::sidebar_slide_x(age, width as f32, h) - self.guide.pan();
+                    let side_x = ui::guide_slide_x(&self.guide, width as f32, h) - self.guide.pan();
                     let side = guide_menu_highlight.map(|chip| {
                         (
                             ui::grown([chip[0] + side_x, chip[1], chip[2], chip[3]], grow, h),
@@ -33191,7 +33191,7 @@ impl Shell {
         // too — see [`ui::sidebar_slide_x`] — and so does one on a narrow
         // display the view has slid across to the cards on, where what is left
         // of the column is a strip at the left edge. See [`guide::Guide::pan`].
-        let slide = ui::sidebar_slide_x(self.guide.age(), width, height) - self.guide.pan();
+        let slide = ui::guide_slide_x(&self.guide, width, height) - self.guide.pan();
         let closable = self.closable();
         let items = self.guide.items(closable);
         let media_open = self.guide.media();
@@ -33673,7 +33673,7 @@ impl Shell {
         let items = self.guide.items(self.closable());
         let row = items.iter().position(|entry| *entry == item)?;
         let mut rect = ui::menu_item_rect(&items, row, width, height, self.guide.media());
-        rect[0] += ui::sidebar_slide_x(self.guide.age(), width, height) - self.guide.pan();
+        rect[0] += ui::guide_slide_x(&self.guide, width, height) - self.guide.pan();
         Some(rect)
     }
 

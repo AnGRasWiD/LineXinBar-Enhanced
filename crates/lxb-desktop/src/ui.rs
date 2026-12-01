@@ -1141,6 +1141,16 @@ pub fn sidebar_slide_x(age: f32, width: f32, height: f32) -> f32 {
     (ease(age / GUIDE_SLIDE) - 1.0) * overview::sidebar_width(width as f64, height as f64) as f32
 }
 
+/// Where the column's glass stands this frame, slide-in and slide-out both:
+/// the same flight as [`sidebar_slide_x` on the menu's age, and then the whole
+/// column slid off to the left on its own clock from the moment the menu is
+/// put away — so it is already on its way back left while the window it
+/// pointed at grows back to full size, and never lies over that window.
+pub fn guide_slide_x(guide: &crate::guide::Guide, width: f32, height: f32) -> f32 {
+    sidebar_slide_x(guide.age(), width, height)
+        - ease(guide.slide_out()) * overview::sidebar_width(width as f64, height as f64) as f32
+}
+
 /// Whether the guide's column is still sliding in, `age` seconds after the menu
 /// opened.
 ///
@@ -1157,7 +1167,7 @@ pub fn guide_is_arriving(age: f32) -> bool {
 /// the column here, and anything laid over the column asks here where it is.
 pub fn guide_column_bounds(guide: &Guide, width: f32, height: f32) -> [f32; 4] {
     let [x, y, w, h] = sidebar_panel_rect(width, height);
-    let slid = sidebar_slide_x(guide.age(), width, height) - guide.pan();
+    let slid = guide_slide_x(guide, width, height) - guide.pan();
     [x + slid, y, w, h]
 }
 
@@ -5193,7 +5203,7 @@ pub fn build_guide(view: GuideView, width: f32, height: f32) -> Scene {
     // quarter of a second, and — on a display too narrow for the column and the
     // cards side by side — slid back towards it by however far the view has
     // gone over to the cards. See [`Guide::pan`].
-    let sidebar_x = sidebar_slide_x(age, width, height) - view.guide.pan();
+    let sidebar_x = guide_slide_x(view.guide, width, height) - view.guide.pan();
     let [panel_x, _, panel_w, _] = sidebar_panel_rect(width, height);
     let padding = GUIDE_PADDING * scale;
 
@@ -15157,7 +15167,7 @@ fn guide_legend_line(guide: &Guide, width: f32, height: f32) -> LegendLine {
     let [power_x, power_y, power_w, power_h] = power_button_rect(width, height);
     // The column's foot, measured where the column is — which on the way in is
     // still sliding from the left edge.
-    let arriving = sidebar_slide_x(guide.age(), width, height);
+    let arriving = guide_slide_x(guide, width, height);
     let foot = panel_x + panel_w - margin + arriving;
     let beside_power = power_x + power_w + margin + arriving;
     // And the display's corner, clear of the strip of column left in view.

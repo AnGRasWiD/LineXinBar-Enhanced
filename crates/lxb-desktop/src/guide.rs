@@ -522,11 +522,10 @@ pub const GUIDE_AIM: f32 = 0.18;
 pub const GUIDE_ENTRANCE: f32 = 0.9;
 /// And how long it takes to run all of that backwards on the way out.
 pub const GUIDE_LEAVE: f32 = 0.4;
-/// How much of that goes to the rows going out; the rest is the column's slide.
-const ROWS_SHARE_OF_LEAVING: f32 = 0.4;
-/// The column's own slide, which is what `age` is measured against once the
-/// rows are out.
+/// The column's own slide off to the left, on its own clock from the moment
+/// the menu is put away.
 const GUIDE_SLIDE_SECS: f32 = 0.28;
+
 
 /// One card of the install queue: what it says, and where it is in its own
 /// coming and going.
@@ -725,15 +724,9 @@ impl Guide {
             return GUIDE_ENTRANCE;
         }
         if let Some(gone) = self.leaving() {
-            // Run backwards on one clock: the rows go first, quickly, down to
-            // the point where only the column's own slide is left, and that
-            // slide then plays out beside the window growing back.
-            let rows = ROWS_SHARE_OF_LEAVING;
-            return if gone < rows {
-                GUIDE_ENTRANCE + (GUIDE_SLIDE_SECS - GUIDE_ENTRANCE) * (gone / rows)
-            } else {
-                GUIDE_SLIDE_SECS * (1.0 - (gone - rows) / (1.0 - rows))
-            };
+            // Only the rows ride on the age: they go out one after another, in
+            // the reverse of how they came in.
+            return GUIDE_ENTRANCE * (1.0 - gone);
         }
         // Put away and finished leaving: nothing of the column is left, and it
         // must not come back for the one frame between "still showing" and
@@ -1853,6 +1846,18 @@ impl Guide {
         let at = self.closed_at?;
         let gone = (at.elapsed().as_secs_f32() - GUIDE_AIM).max(0.0) / GUIDE_LEAVE;
         (gone < 1.0).then_some(gone)
+    }
+
+    /// How far the column's own glass has slid off to the left, 0 standing and
+    /// 1 gone — the slide the [`Self::age`] clock no longer carries while the
+    /// menu is leaving. It starts with the leaving itself, not after the aim
+    /// has finished, so the panel is already on its way back left while the
+    /// window it pointed at grows back to full size.
+    pub fn slide_out(&self) -> f32 {
+        let Some(at) = self.closed_at else {
+            return 0.0;
+        };
+        (at.elapsed().as_secs_f32() / GUIDE_SLIDE_SECS).min(1.0)
     }
 
     /// Whether the menu has been put away but the outline is still on its way
