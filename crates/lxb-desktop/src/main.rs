@@ -32167,6 +32167,11 @@ impl Shell {
         {
             return;
         }
+        // The press that got here was a question and an answer: which Steam to
+        // install, asked on the row and answered by choosing one of them. It
+        // is the same consent the launcher's own window asks for, so it is not
+        // asked for again. See [`steam::Steam::note_the_users_agreement`].
+        self.steam.note_the_users_agreement();
         if lxb_steam::client::Where::all()
             .iter()
             .any(|client| matches!(client, lxb_steam::client::Where::Flatpak) == flatpak)
@@ -32208,6 +32213,14 @@ impl Shell {
                     menu::Entry::new(menu::Command::Dismiss, crate::i18n::text("shell-cancel")),
                 ];
                 if native {
+                    // Said here rather than asked a second time later: this is
+                    // the consent the launcher's own window asks for — Steam is
+                    // proprietary and it goes into the home directory — and the
+                    // press on the button under it is the answer. See
+                    // [`steam::Steam::note_the_users_agreement`].
+                    lines.push(dialog::Line::Note(
+                        crate::i18n::text("shell-steam-proprietary-software").to_string(),
+                    ));
                     buttons.push(menu::Entry::new(
                         menu::Command::InstallSteamPackage { flatpak: false },
                         crate::i18n::text("steam-install-native-recommended"),

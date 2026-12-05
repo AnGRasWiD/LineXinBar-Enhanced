@@ -193,6 +193,23 @@ pub struct Steam {
     /// questions by itself, and one that was dismissed is answered by the
     /// notification instead. See [`Changed::steam_is_ready`].
     setup_is_watched: bool,
+    /// Whether the person at this machine has said, in this session, that
+    /// Steam may be put on it.
+    ///
+    /// Two presses say it: choosing one of the versions the Steam row offers —
+    /// see [`menu::Command::InstallSteamPackage`] — and answering the panel
+    /// that asks where there was no choice to make, which is
+    /// [`Self::confirm_setup`].
+    ///
+    /// What turns on it is the Debian launcher's own question, whether Steam
+    /// may be installed into the home directory: this shell answers that for
+    /// the user by standing a `zenity` of its own in the way, and this is what
+    /// says the answer has been given by the person it is about rather than
+    /// assumed.
+    ///
+    /// Never cleared: it is a fact about the session rather than about a
+    /// moment, and a session that has been told once has been told.
+    agreed_by_the_user: bool,
 
     /// The games being fetched, and how far each has got. Kept here rather
     /// than on the game rows because the library is replaced wholesale
@@ -1487,6 +1504,7 @@ impl Steam {
             signing_in: None,
             setting_up: None,
             setup_is_watched: false,
+            agreed_by_the_user: false,
             reach: lxb_steam::Reach::Online,
             loading_library: false,
             library_as_of: None,
@@ -1532,6 +1550,7 @@ impl Steam {
             signing_in: None,
             setting_up: None,
             setup_is_watched: false,
+            agreed_by_the_user: false,
             reach: lxb_steam::Reach::Online,
             loading_library: false,
             library_as_of: None,
@@ -2160,7 +2179,19 @@ impl Steam {
         if self.loading_library() {
             return Some(crate::i18n::text("shell-loading-your-library").to_string());
         }
-        let with_version = |note| crate::launcher_package_note(note, self.installed_where());
+        // A launcher that has not fetched its client yet is not a version
+        // installed: what is on the machine is the package Valve ships, and
+        // Steam itself is the download the words above are offering. A row
+        // saying both at once — press to download and set up, and the native
+        // version is installed — is a row arguing with itself, and it is the
+        // second half that is wrong.
+        let with_version = |note| {
+            if self.client.client_needs_setting_up() {
+                note
+            } else {
+                crate::launcher_package_note(note, self.installed_where())
+            }
+        };
         if !self.signed_in() {
             let label = if !self.has_client() || self.client.client_needs_setting_up() {
                 "shell-press-to-download-and-set-up"
@@ -3824,17 +3855,32 @@ impl Steam {
         self.signing_in = None;
     }
 
+    /// Note that the person at this machine has said Steam may be installed.
+    pub fn note_the_users_agreement(&mut self) {
+        self.agreed_by_the_user = true;
+    }
+
     /// Start the install again after one that failed.
+    ///
+    /// The one question put to somebody who has not answered it already: on the
+    /// distribution whose launcher asks for consent, that consent is what the
+    /// panel is for, and somebody who chose a version a moment ago — or who
+    /// answered this very panel before an install that failed — has given it.
+    /// Asking again would be the same question twice.
     pub fn set_up_again(&mut self) {
-        if self.client.client_needs_setup_confirmation() {
+        if self.client.client_needs_setup_confirmation() && !self.agreed_by_the_user {
             self.signing_in = Some(Stage::ConfirmSetup);
         } else {
-            self.start_setup(false);
+            self.start_setup(self.agreed_by_the_user);
         }
     }
 
+    /// The answer to the panel [`Self::set_up_again`] raises, which is also
+    /// the answer for the launcher's own window: from here the setup runs with
+    /// the shell answering it. See [`Self::agreed_by_the_user`].
     pub fn confirm_setup(&mut self) {
         if matches!(self.signing_in, Some(Stage::ConfirmSetup)) {
+            self.note_the_users_agreement();
             self.start_setup(true);
         }
     }
