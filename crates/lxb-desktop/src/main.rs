@@ -26612,7 +26612,7 @@ impl Shell {
     /// — see [`Shell::shelve_games`]: a game that has just been installed
     /// moves to the top half of the column, and so does the cursor watching it.
     fn rebuild_heroic(&mut self) {
-        let note = launcher_package_note(self.heroic.note(), self.heroic.installed_where());
+        let note = self.heroic.note();
         let arriving = self.heroic.arriving();
         let shifted = apps::offer_epic(
             &mut self.lattice.categories,
@@ -26955,8 +26955,14 @@ impl Shell {
     /// The menu over the Epic Games row — see [`heroic::Heroic::row_menu`].
     fn epic_entry_menu(&self) -> Option<([f32; 4], Option<String>, Vec<menu::Entry>)> {
         let panel = self.panels.get(self.focused_panel)?;
+        let information = launcher_information_rows(
+            heroic::TITLE,
+            self.heroic.installation_sources(),
+            self.heroic.saved_sign_ins(),
+        );
         let mut rows = self.heroic.row_menu();
         self.offer_program_data_row(&mut rows, Program::Heroic);
+        put_the_information_first(&mut rows, information);
         if rows.is_empty() {
             return None;
         }
@@ -27375,7 +27381,7 @@ impl Shell {
     fn rebuild_ps3(&mut self) {
         let shifted = apps::offer_ps3(
             &mut self.lattice.categories,
-            launcher_package_note(self.ps3.note(), self.ps3.installed_where()),
+            self.ps3.note(),
             self.ps3.arriving(),
             self.ps3.setting_up().is_some()
                 || self.ps3.adding().is_some()
@@ -29288,6 +29294,14 @@ impl Shell {
         );
         let anchor = ui::launch_origin(panel.width as f32, panel.height as f32);
         self.offer_program_data_row(&mut rows, Program::Windows);
+        put_the_information_first(
+            &mut rows,
+            launcher_information_rows(
+                proton::TITLE,
+                installed_versions(self.where_the_program_is(Program::Windows)),
+                (false, false),
+            ),
+        );
         Some((anchor, Some(proton::TITLE.to_string()), rows))
     }
 
@@ -29452,6 +29466,14 @@ impl Shell {
             _ => {}
         }
         self.offer_program_data_row(&mut rows, Program::Rpcs3);
+        put_the_information_first(
+            &mut rows,
+            launcher_information_rows(
+                ps3::TITLE,
+                installed_versions(self.ps3.installed_where()),
+                (false, false),
+            ),
+        );
         if rows.is_empty() {
             return None;
         }
@@ -30125,7 +30147,7 @@ impl Shell {
             None => Vec::new(),
         };
         self.rebuild_trophies();
-        let note = launcher_package_note(self.retroarch.note(), self.retroarch.installed_where());
+        let note = self.retroarch.note();
         let arriving = self.retroarch.arriving();
         let shifted = apps::offer_retroarch(
             &mut self.lattice.categories,
@@ -32634,6 +32656,11 @@ impl Shell {
     fn emulation_entry_menu(&self) -> Option<([f32; 4], Option<String>, Vec<menu::Entry>)> {
         let panel = self.panels.get(self.focused_panel)?;
         let anchor = ui::launch_origin(panel.width as f32, panel.height as f32);
+        let information = launcher_information_rows(
+            "RetroArch",
+            installed_versions(self.retroarch.installed_where()),
+            (false, false),
+        );
         let mut rows = retroarch::menu_rows(
             &self.retroarch.press(),
             self.retroarch.missing_cores().len(),
@@ -32643,6 +32670,7 @@ impl Shell {
         // Nothing to offer is no menu at all, rather than a panel of one row
         // saying Cancel. See the list's own note.
         self.offer_program_data_row(&mut rows, Program::RetroArch);
+        put_the_information_first(&mut rows, information);
         if rows.is_empty() {
             return None;
         }
@@ -32893,6 +32921,11 @@ impl Shell {
         let service = panel.cursor.current_entry(&self.lattice)?.service()?;
         let anchor = ui::launch_origin(panel.width as f32, panel.height as f32);
 
+        let information = launcher_information_rows(
+            "Steam",
+            installed_versions(self.steam.installed_where()),
+            self.steam.saved_sign_ins(),
+        );
         let mut rows = steam_service_menu_rows(
             service.account.is_some(),
             self.steam_column().is_some(),
@@ -32918,6 +32951,7 @@ impl Shell {
             ).glyph(icons::ARROW_DOWN).group(1));
         }
         self.offer_program_data_row(&mut rows, Program::Steam);
+        put_the_information_first(&mut rows, information);
         Some((anchor, Some("Steam".to_string()), rows))
     }
 
@@ -38441,7 +38475,7 @@ impl Shell {
         self.shelve_games(self.steam.rows());
         let shifted = apps::offer_retroarch(
             &mut self.lattice.categories,
-            launcher_package_note(self.retroarch.note(), self.retroarch.installed_where()),
+            self.retroarch.note(),
             self.retroarch.arriving(),
             self.retroarch.reading_library() || self.retroarch.installing().is_some(),
         );
@@ -41933,19 +41967,131 @@ impl Shell {
     }
 }
 
-fn launcher_package_note(
-    note: Option<String>,
-    installed: Option<uninstall::Installed>,
-) -> Option<String> {
-    let Some(installed) = installed else {
-        return note;
+#[cfg(test)]
+mod launcher_information_tests {
+    use super::*;
+
+    /// A launcher's two facts, in a band of their own at the head of its menu.
+    ///
+    /// The facts are the ones the row used to carry on its own second line, and
+    /// they are rows to be read rather than pressed: nothing about them can be
+    /// done from the menu. See [`launcher_information_rows`].
+    #[test]
+    fn a_launchers_menu_says_which_version_is_here_and_whose_sign_in_was_saved() {
+        // Nothing to say, and so no band: a machine with no client and no saved
+        // sign-in has no information to give.
+        assert!(launcher_information_rows("Steam", (false, false), (false, false)).is_empty());
+
+        let rows = launcher_information_rows("Steam", (true, false), (true, true));
+        let titles: Vec<&str> = rows.iter().map(|row| row.label.as_str()).collect();
+        assert_eq!(
+            titles,
+            vec![
+                "Native version installed",
+                "Native and Flatpak Steam sign-in saved"
+            ]
+        );
+        assert!(
+            rows.iter().all(|row| !row.enabled && row.reading),
+            "writing to be read rather than a control"
+        );
+        assert_eq!(
+            rows[0].stamp.as_deref(),
+            Some("Information"),
+            "the band is named on its first row"
+        );
+        assert_eq!(rows[1].stamp, None, "and named once");
+
+        // And a menu keeps the rules it drew: the information is a band of its
+        // own, and the boundaries between the rows under it are where they were.
+        let mut menu = vec![
+            menu::Entry::new(menu::Command::Dismiss, "one"),
+            menu::Entry::new(menu::Command::Dismiss, "two").group(1),
+            menu::Entry::new(menu::Command::Dismiss, "three").group(1),
+        ];
+        put_the_information_first(
+            &mut menu,
+            launcher_information_rows("Steam", (false, true), (false, false)),
+        );
+        let groups: Vec<u8> = menu.iter().map(|row| row.group).collect();
+        assert_eq!(groups, vec![0, 1, 2, 2], "the band above, the rules kept");
+    }
+}
+
+/// What a launcher's own menu says about this machine: which of its versions
+/// is on it, and whose sign-in was saved.
+///
+/// Two facts, in a band of their own, as rows to be read rather than pressed —
+/// see [`menu::Entry::reading`]. They are the two that used to be the row's own
+/// second line, where there is one line and no room: what they said there was
+/// one long sentence, "the native Steam sign-in was saved · the native version
+/// is installed", which says native twice and runs under the name of the row
+/// for two lines of it.
+///
+/// `versions` are `(native, flatpak)` — once for what is installed, once for
+/// what has a sign-in saved. Nothing is added where nothing is true: a machine
+/// with no client and no saved sign-in has no information to give, and its menu
+/// then has no band at all.
+fn launcher_information_rows(
+    name: &str,
+    installed: (bool, bool),
+    saved: (bool, bool),
+) -> Vec<menu::Entry> {
+    let mut rows = Vec::new();
+    let versions = match installed {
+        (true, true) => Some("launcher-both-versions-installed"),
+        (true, false) => Some("launcher-native-version-installed"),
+        (false, true) => Some("launcher-flatpak-version-installed"),
+        (false, false) => None,
     };
-    let package = crate::i18n::text(if matches!(installed, uninstall::Installed::Flatpak(_)) {
-        "launcher-flatpak-version-installed"
-    } else {
-        "launcher-native-version-installed"
-    });
-    Some(note.map_or_else(|| package.to_string(), |note| format!("{note} · {package}")))
+    if let Some(key) = versions {
+        rows.push(menu::Entry::new(menu::Command::Dismiss, crate::i18n::text(key)).reading());
+    }
+    if let Some(sentence) = crate::i18n::saved_launcher_sign_in(name, saved.0, saved.1) {
+        rows.push(menu::Entry::new(menu::Command::Dismiss, sentence).reading());
+    }
+    // Named on its first row, which is how a band of a menu is labelled: a row
+    // of its own carrying nothing but the name would be a row about the panel
+    // rather than about the launcher, and the stamp is the quiet line a row
+    // wears above its label.
+    if let Some(first) = rows.first_mut() {
+        first.stamp = Some(crate::i18n::text("shell-information").to_string());
+    }
+    rows
+}
+
+/// Which of a launcher's two versions is on the machine, as `(native, flatpak)`.
+///
+/// The one place a [`crate::uninstall::Installed`] is turned into the pair
+/// [`launcher_information_rows`] asks for: everything that is not the Flatpak
+/// is the distribution's own package, which is what "native" means here.
+fn installed_versions(installed: Option<crate::uninstall::Installed>) -> (bool, bool) {
+    match installed {
+        Some(crate::uninstall::Installed::Flatpak(_)) => (false, true),
+        Some(_) => (true, false),
+        None => (false, false),
+    }
+}
+
+/// Put a launcher's own two facts at the head of its menu, in a band of their
+/// own.
+///
+/// First rather than last, because they are about the launcher the menu was
+/// raised over and a menu is read from the top down: what the thing is, and
+/// then what can be done to it.
+///
+/// Every row already there moves down one group, and that is what keeps the
+/// rules the launcher's own menu drew where they were: a group is a boundary
+/// rather than a number, and moving every row by the same amount adds a band
+/// above them without losing the boundaries between them.
+fn put_the_information_first(rows: &mut Vec<menu::Entry>, information: Vec<menu::Entry>) {
+    if information.is_empty() {
+        return;
+    }
+    for row in rows.iter_mut() {
+        row.group = row.group.saturating_add(1);
+    }
+    rows.splice(0..0, information);
 }
 
 fn community_flatpak_notice() -> [dialog::Line; 2] {

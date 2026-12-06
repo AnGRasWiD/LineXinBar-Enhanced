@@ -2179,19 +2179,6 @@ impl Steam {
         if self.loading_library() {
             return Some(crate::i18n::text("shell-loading-your-library").to_string());
         }
-        // A launcher that has not fetched its client yet is not a version
-        // installed: what is on the machine is the package Valve ships, and
-        // Steam itself is the download the words above are offering. A row
-        // saying both at once — press to download and set up, and the native
-        // version is installed — is a row arguing with itself, and it is the
-        // second half that is wrong.
-        let with_version = |note| {
-            if self.client.client_needs_setting_up() {
-                note
-            } else {
-                crate::launcher_package_note(note, self.installed_where())
-            }
-        };
         if !self.signed_in() {
             let label = if !self.has_client() || self.client.client_needs_setting_up() {
                 "shell-press-to-download-and-set-up"
@@ -2200,19 +2187,7 @@ impl Steam {
             } else {
                 "shell-sign-in"
             };
-            return with_version(Some(crate::i18n::text(label).to_string()));
-        }
-        let [(native_active, native_saved), (flatpak_active, flatpak_saved)] = self.package_logins;
-        let installed_version = match (native_active, flatpak_active) {
-            (true, true) => Some("launcher-both-versions-installed"),
-            (true, false) => Some("launcher-native-version-installed"),
-            (false, true) => Some("launcher-flatpak-version-installed"),
-            (false, false) => None,
-        };
-        let saved = crate::i18n::saved_launcher_sign_in("Steam", native_saved, flatpak_saved);
-        if let (false, Some(saved)) = (self.has_client(), saved.as_ref()) {
-            let missing = crate::i18n::text("steam-client-not-installed");
-            return Some(format!("{missing} · {saved}"));
+            return Some(crate::i18n::text(label).to_string());
         }
         let said = match &self.reach {
             lxb_steam::Reach::Restoring => {
@@ -2221,20 +2196,7 @@ impl Steam {
             lxb_steam::Reach::Online if !self.has_client() => {
                 crate::i18n::text("steam-signed-in-client-not-installed").to_owned()
             }
-            lxb_steam::Reach::Online => {
-                if let Some(package) = installed_version.map(crate::i18n::text) {
-                    let label = crate::i18n::text("steam-account-signed-in");
-                    format!("{label} · {package}")
-                } else {
-                    // The saved sign-in's own sentence names the version it is
-                    // for, so the note about which version is installed is not
-                    // added to it: "the native Steam sign-in was saved · the
-                    // native version is installed" says native twice, and the
-                    // row was two lines of it. Where there is no saved sign-in
-                    // to name a version, the note is the only thing that does.
-                    saved.or_else(|| with_version(None))?
-                }
-            }
+            lxb_steam::Reach::Online => crate::i18n::text("steam-account-signed-in").to_owned(),
             other => other.said()?.to_owned(),
         };
         let Some(read_at) = self.library_as_of.filter(|_| self.has_client()) else {
@@ -2266,6 +2228,18 @@ impl Steam {
 
     pub fn has_client(&self) -> bool {
         self.client.client_at().is_some()
+    }
+
+    /// Which versions of Steam have a sign-in saved on this machine, as
+    /// `(native, flatpak)`.
+    ///
+    /// What the row used to say on its own second line and the menu now says
+    /// in a band of its own: a saved sign-in is a fact about the disk rather
+    /// than about what a press would do. See
+    /// [`crate::Shell::launcher_information_rows`].
+    pub fn saved_sign_ins(&self) -> (bool, bool) {
+        let [(_, native_saved), (_, flatpak_saved)] = self.package_logins;
+        (native_saved, flatpak_saved)
     }
 
     /// Where Valve's client is, for the row that takes it off — see
@@ -6814,18 +6788,16 @@ mod tests {
             steam.standing().as_deref(),
             Some(crate::i18n::text("steam-signed-in-client-not-installed"))
         );
-        for (native, flatpak, note) in [
-            (true, false, "Native Steam sign-in saved"),
-            (false, true, "Flatpak Steam sign-in saved"),
-            (true, true, "Native and Flatpak Steam sign-in saved"),
-        ] {
+        // A sign-in saved on the disk is not the row's to say, whatever the
+        // row is saying: it is a fact about the machine rather than about what
+        // a press would do, and it belongs to the menu's information band. See
+        // [`crate::Shell::launcher_information_rows`].
+        for (native, flatpak) in [(true, false), (false, true), (true, true)] {
             steam.package_logins = [(false, native), (false, flatpak)];
+            assert_eq!(steam.saved_sign_ins(), (native, flatpak));
             assert_eq!(
-                steam.standing(),
-                Some(format!(
-                    "{} · {note}",
-                    crate::i18n::text("steam-client-not-installed"),
-                ))
+                steam.standing().as_deref(),
+                Some(crate::i18n::text("steam-signed-in-client-not-installed"))
             );
         }
     }

@@ -2296,6 +2296,24 @@ impl Heroic {
         }
     }
 
+    /// Which versions of Heroic have a sign-in saved on this machine, as
+    /// `(native, flatpak)`.
+    ///
+    /// Asked of a machine where Heroic is *not* installed — which is the one
+    /// state the helper reports it in — because a saved sign-in is what
+    /// survives a removal and what the row says when the program is gone. See
+    /// [`crate::Shell::launcher_information_rows`].
+    pub fn saved_sign_ins(&self) -> (bool, bool) {
+        match self.inner.as_ref().map(|inner| &inner.found) {
+            Some(Found::Absent {
+                saved_native_login,
+                saved_flatpak_login,
+                ..
+            }) => (*saved_native_login, *saved_flatpak_login),
+            _ => (false, false),
+        }
+    }
+
     pub fn installation_sources(&self) -> (bool, bool) {
         match self.inner.as_ref().map(|inner| &inner.found) {
             Some(Found::Absent { native, flatpak, .. }) => (*native, *flatpak),
