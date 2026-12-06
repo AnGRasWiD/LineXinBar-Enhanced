@@ -22186,6 +22186,13 @@ hdr = true
     /// each says what is in force.
     #[test]
     fn the_settings_belonging_to_no_core_come_after_the_cores() {
+        // The page is built out of the settings, and the integration's own
+        // switch is the first row of it — so this takes the lock every test
+        // that changes a setting takes, or it reads the switch while another
+        // test has it off. See [`with_displays`], and
+        // [`the_other_three_integrations_are_remembered`], which turns it off
+        // and on again on its way through.
+        with_displays(&[], || {
         let page = retroarch();
         let rows = page.entries().expect("RetroArch opens a column");
         let titles: Vec<&str> = rows.iter().map(Entry::title).collect();
@@ -22227,6 +22234,7 @@ hdr = true
             }),
             "4:3 is index 0 in RetroArch's own table"
         );
+        });
     }
 
     /// Windows Apps is a page of its own in the Settings column, and never a
