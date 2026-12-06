@@ -2332,6 +2332,8 @@ shell-steam-still-running = Steam अभी भी चल रहा है।
 steam-remove-device-rules-explanation = यह पैकेज Steam को समर्थित कंट्रोलर इस्तेमाल करने देता है। इसे हटाने पर कुछ कंट्रोलर पहचाने नहीं जा सकते।
 shell-download-and-set-up = डाउनलोड और सेट अप करें
 steam-controller-rules = Steam कंट्रोलर के नियम
+steam-controller-rules-installing = Steam कंट्रोलर के नियम इंस्टॉल हो रहे हैं
+steam-controller-rules-removing = Steam कंट्रोलर के नियम हटाए जा रहे हैं
 steam-device-rules-dont-remind = नहीं, फिर याद न दिलाएँ
 
 shell-loading-your-library = आपकी गेम लाइब्रेरी लोड हो रही है…

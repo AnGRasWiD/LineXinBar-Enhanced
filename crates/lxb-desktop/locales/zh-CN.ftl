@@ -2154,6 +2154,8 @@ shell-steam-still-running = Steam 仍在运行。
 steam-remove-device-rules-explanation = 此软件包允许 Steam 访问受支持的手柄。移除后，Steam 可能无法识别某些手柄。
 shell-download-and-set-up = 下载并设置
 steam-controller-rules = Steam 控制器规则
+steam-controller-rules-installing = 正在安装 Steam 控制器规则
+steam-controller-rules-removing = 正在移除 Steam 控制器规则
 steam-device-rules-dont-remind = 否，不再提醒
 
 shell-loading-your-library = 正在加载你的游戏库…

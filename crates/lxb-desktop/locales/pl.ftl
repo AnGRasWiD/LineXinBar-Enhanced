@@ -2406,6 +2406,8 @@ shell-steam-still-running = Steam nadal działa.
 steam-remove-device-rules-explanation = Ten pakiet daje Steamowi dostęp do obsługiwanych padów. Po usunięciu niektóre kontrolery mogą przestać być wykrywane.
 shell-download-and-set-up = Pobierz i skonfiguruj
 steam-controller-rules = Reguły kontrolerów Steam
+steam-controller-rules-installing = Instalowanie reguł kontrolerów Steam
+steam-controller-rules-removing = Usuwanie reguł kontrolerów Steam
 steam-device-rules-dont-remind = Nie i nie przypominaj
 
 shell-loading-your-library = Wczytywanie biblioteki gier…

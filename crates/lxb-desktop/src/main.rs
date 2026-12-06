@@ -40558,12 +40558,15 @@ impl Shell {
         // then walked away from, and the corner is where they look for it.
         installs.extend(self.launcher_installs());
         installs.extend(self.uninstalls());
-        if let Some(coming) = self.steam.downloading() {
-            installs.push(coming);
-        }
         if let Some(coming) = self.what_a_waiting_press_is_watching() {
             installs.push(coming);
         }
+        // And every game in flight rather than the one the shell speaks for the
+        // machine with: a machine with a download and an update on it is two
+        // bars, and the corner is where they are watched. The press above stays
+        // ahead of them, because a press this session made is the better
+        // account of the same game. See [`steam::Steam::games_in_flight`].
+        installs.extend(self.steam.games_in_flight());
         // Then an Epic game coming down, on the same card, because it is
         // the same fact about the machine — and ahead of what follows,
         // which is work over a game that already plays.
@@ -40656,6 +40659,14 @@ impl Shell {
                     crate::retroarch::mark(),
                     crate::i18n::text("launcher-downloading-and-installing"),
                 ),
+                // The controller rules are a package of their own, and the
+                // corner was silent for the whole of that install: the card is
+                // the one place somebody who pressed "carry on in the
+                // background" can see that anything is happening at all.
+                Removing::InstallSteamDevices { .. } => (
+                    crate::icons::STEAM,
+                    crate::i18n::text("steam-controller-rules-installing"),
+                ),
                 _ => ("", ""),
             };
             if !mark.is_empty() {
@@ -40738,8 +40749,12 @@ impl Shell {
                     whose: steam::Whose::Launcher {
                         mark: program.mark_glyph(),
                     },
-                    name: program.name().to_string(),
-                    verb: "Removing",
+                    // The whole sentence, and nothing in front of it: see
+                    // [`menu::Program::removal_card`], which is where the one
+                    // program that is a phrase rather than a name is answered
+                    // for.
+                    name: program.removal_card(),
+                    verb: "",
                     share: None,
                     stuck: false,
                     a_download: false,

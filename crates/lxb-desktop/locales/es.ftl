@@ -2339,6 +2339,8 @@ shell-steam-still-running = Steam sigue en ejecución.
 steam-remove-device-rules-explanation = Este paquete permite a Steam acceder a mandos compatibles. Si lo eliminas, es posible que algunos mandos dejen de detectarse.
 shell-download-and-set-up = Descargar y configurar
 steam-controller-rules = Reglas para mandos de Steam
+steam-controller-rules-installing = Instalando las reglas para mandos de Steam
+steam-controller-rules-removing = Quitando las reglas para mandos de Steam
 steam-device-rules-dont-remind = No, no volver a preguntar
 
 shell-loading-your-library = Cargando tu biblioteca de juegos…

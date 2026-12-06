@@ -4666,25 +4666,27 @@ impl Steam {
         })
     }
 
-    /// The one download worth putting a card up for, or nothing.
+    /// Every game on this machine that is coming down, as cards for the corner.
     ///
-    /// **One**, because Valve's client runs one at a time — the rest of a queue
-    /// is waiting, not arriving — and because the card is a corner of the guide
-    /// rather than a list. Where the disk somehow shows several, the one this
-    /// session is watching wins and the lowest app id breaks the tie, so the
-    /// card cannot swap between two games from frame to frame.
+    /// **More than one**, which is what the corner of the start screen and of
+    /// the guide are for: Valve's client runs one *download* at a time, but a
+    /// download and an update over a game that already plays are two jobs with
+    /// two bars — measured on a real machine with one game at 4% and another at
+    /// 70% — and a corner fed only the first left somebody watching two
+    /// installs with one card.
     ///
     /// Both halves of the library are asked, in the order [`Self::row`] asks
     /// them: a job this session started first, because it has the client's own
     /// account of how far it has got and answers before the manifest exists at
     /// all, and then the disk, so a download somebody began in Steam's own
-    /// window an hour ago is on the card too. What the card says is therefore
-    /// what the row says, which is the point — they are one fact.
-    pub fn downloading(&self) -> Option<Coming> {
-        let mine = self
+    /// window an hour ago is on a card too. A game both halves know about is
+    /// one card, and this session's own account of it wins — see
+    /// [`Self::downloading`], which is the first of these.
+    pub fn games_in_flight(&self) -> Vec<Coming> {
+        let mut cards: Vec<Coming> = self
             .fetching
             .iter()
-            .find(|(app_id, _)| !self.removing.contains(app_id))
+            .filter(|(app_id, _)| !self.removing.contains(app_id))
             .map(|(app_id, so_far)| Coming {
                 whose: Whose::Steam(*app_id),
                 name: self.named(*app_id),
@@ -4692,31 +4694,33 @@ impl Steam {
                 share: so_far.fraction(),
                 stuck: so_far.stuck,
                 a_download: true,
+            })
+            .collect();
+        let mut on_a_card: BTreeSet<u32> = cards.iter().filter_map(Coming::steam_app_id).collect();
+        for game in &self.games {
+            // Being done, and not merely written down as begun. A card is there
+            // to say a download is happening on this machine; one drawn over a
+            // manifest no client is acting on would be a frozen bar in the
+            // corner for the whole of a session. See [`Steam::waiting_for_steam`].
+            if !game.standing.arriving()
+                || self.waiting_for_steam(game)
+                || self.removing.contains(&game.app_id)
+                || !on_a_card.insert(game.app_id)
+            {
+                continue;
+            }
+            cards.push(Coming {
+                whose: Whose::Steam(game.app_id),
+                name: game.name.clone(),
+                verb: verb_for(game.standing),
+                share: game.fraction(),
+                // Only a download this session is watching has a clock on it —
+                // the same rule the row is under.
+                stuck: false,
+                a_download: true,
             });
-        mine.or_else(|| {
-            self.games
-                .iter()
-                // Being done, and not merely written down as begun. The card is
-                // there to say a download is happening on this machine; one
-                // drawn over a manifest no client is acting on would be a
-                // frozen bar in the corner of the guide for the whole of a
-                // session. See [`Steam::waiting_for_steam`].
-                .find(|game| {
-                    game.standing.arriving()
-                        && !self.waiting_for_steam(game)
-                        && !self.removing.contains(&game.app_id)
-                })
-                .map(|game| Coming {
-                    whose: Whose::Steam(game.app_id),
-                    name: game.name.clone(),
-                    verb: verb_for(game.standing),
-                    share: game.fraction(),
-                    // Only a download this session is watching has a clock on
-                    // it — the same rule the row is under.
-                    stuck: false,
-                    a_download: true,
-                })
-        })
+        }
+        cards
     }
 
     /// What Steam is doing for a game somebody has pressed and is standing in
@@ -7829,7 +7833,7 @@ mod tests {
 
         // And it is not the download card. That one is about bytes of the game
         // arriving, and no manifest here says any are.
-        assert_eq!(steam.downloading(), None);
+        assert_eq!(the_card(&steam), None);
         assert!(the_game(&steam).installed, "the row is untouched");
         assert_eq!(the_game(&steam).note, "Installed · 1.0 GB");
 
@@ -8158,11 +8162,11 @@ mod tests {
             .doing(lxb_steam::library::Standing::Updating);
         steam.games[0].to_download = 1_300_000_000;
         steam.games[0].downloaded = steam.games[0].to_download / 3;
-        assert!(steam.downloading().is_none(), "nothing is fetching it");
+        assert!(the_card(&steam).is_none(), "nothing is fetching it");
 
         // And a client that is up puts it back, because now something is.
         steam.apply(client_said(lxb_steam::ClientReport::Ready));
-        let coming = steam.downloading().expect("a download to draw");
+        let coming = the_card(&steam).expect("a download to draw");
         assert_eq!(coming.steam_app_id(), Some(1));
         assert!(coming
             .share
@@ -8442,25 +8446,44 @@ mod tests {
     /// is the only thing that knows about a download somebody began in Steam's
     /// own window. The first wins where both have something, which is the order
     /// [`Steam::row`] reads them in — the card and the row have to be one fact.
+    /// The card the shell speaks for the machine with: the first of
+    /// [`Steam::games_in_flight`], which is what the corner of the guide and
+    /// the start screen draw the others under.
+    ///
+    /// The order is the whole of it — what this session is fetching, then what
+    /// the disk says is arriving — and it is the same order [`Steam::row`]
+    /// reads the two halves of the library in, so the row and the card stay one
+    /// fact.
+    fn the_card(steam: &Steam) -> Option<Coming> {
+        steam.games_in_flight().into_iter().next()
+    }
+
     #[test]
-    fn the_card_is_told_about_one_download_and_the_session_s_own_wins() {
+    fn every_download_gets_a_card_and_the_session_s_own_comes_first() {
         let mut steam = Steam::settled();
-        assert_eq!(steam.downloading(), None, "a quiet session shows no card");
+        assert!(steam.games_in_flight().is_empty(), "a quiet session shows no card");
 
         steam.games = vec![
             Game::invented(504230, "Celeste".to_string(), false),
             Game::invented(945360, "Among Us".to_string(), false).coming_down(30),
         ];
         // Off the disk alone: nobody pressed anything in this shell.
-        let from_the_disk = steam.downloading().expect("the disk's own download");
+        let from_the_disk = the_card(&steam).expect("the disk's own download");
         assert_eq!(from_the_disk.steam_app_id(), Some(945360));
         assert_eq!(from_the_disk.said(), "Downloading Among Us");
         assert_eq!(from_the_disk.share, Some(0.3));
         assert!(!from_the_disk.stuck);
+        assert_eq!(
+            steam.games_in_flight().len(),
+            1,
+            "the game nobody asked for is not arriving"
+        );
 
-        // And now this session presses install on the other one. Steam runs one
-        // download at a time, so the card follows the press: it is the one with
-        // a percentage that moves, and the one somebody is watching.
+        // And now this session presses install on the other one: two jobs are
+        // in flight, and both are cards — the corner is where a person watches
+        // them. The one with a press behind it is the one the shell speaks for
+        // the machine with, and it is the one the manifest also knows about,
+        // which is one card and not two.
         steam.apply(Event::Installing {
             app_id: 504230,
             done: 0,
@@ -8473,10 +8496,17 @@ mod tests {
                 moving: true,
             }),
         });
-        let mine = steam.downloading().expect("this session's own download");
-        assert_eq!(mine.steam_app_id(), Some(504230));
-        assert_eq!(mine.said(), "Downloading Celeste");
-        assert_eq!(mine.share, Some(0.12));
+        steam.games[0] = steam.games[0].clone().coming_down(5);
+        let cards = steam.games_in_flight();
+        assert_eq!(cards.len(), 2, "two jobs, two cards");
+        assert_eq!(cards[0].steam_app_id(), Some(504230));
+        assert_eq!(cards[0].said(), "Downloading Celeste");
+        assert_eq!(
+            cards[0].share,
+            Some(0.12),
+            "this session's own account of it, not the manifest's"
+        );
+        assert_eq!(cards[1].steam_app_id(), Some(945360));
     }
 
     /// Bytes arriving over a copy that is already on the machine is an update,
@@ -8489,7 +8519,7 @@ mod tests {
         steam.games = vec![Game::invented(504230, "Celeste".to_string(), true)
             .doing(lxb_steam::library::Standing::Updating)];
         assert_eq!(
-            steam.downloading().map(|coming| coming.said()),
+            the_card(&steam).map(|coming| coming.said()),
             Some("Updating Celeste".to_string())
         );
 
@@ -8503,12 +8533,12 @@ mod tests {
             live: None,
         });
         assert_eq!(
-            steam.downloading().map(|coming| coming.said()),
+            the_card(&steam).map(|coming| coming.said()),
             Some("Updating Celeste".to_string())
         );
 
         steam.apply(Event::Uninstalling { app_id: 504230 });
-        assert_eq!(steam.downloading(), None, "a removal is not an arrival");
+        assert_eq!(the_card(&steam), None, "a removal is not an arrival");
     }
 
     /// A download waiting its turn, being checked over, or paused has nothing
@@ -8533,7 +8563,7 @@ mod tests {
             steam.games =
                 vec![Game::invented(504230, "Celeste".to_string(), false).doing(standing)];
             assert_eq!(
-                steam.downloading(),
+                the_card(&steam),
                 None,
                 "{standing:?} is not something arriving"
             );
@@ -8543,7 +8573,7 @@ mod tests {
             Game::invented(945360, "Among Us".to_string(), false).coming_down(60),
         ];
         assert_eq!(
-            steam.downloading().and_then(|coming| coming.steam_app_id()),
+            the_card(&steam).and_then(|coming| coming.steam_app_id()),
             Some(945360)
         );
     }
@@ -8561,13 +8591,13 @@ mod tests {
             total: 100,
             live: None,
         });
-        assert_eq!(steam.downloading().map(|coming| coming.stuck), Some(false));
+        assert_eq!(the_card(&steam).map(|coming| coming.stuck), Some(false));
 
         steam.apply(Event::InstallStuck {
             app_id: 504230,
             quiet_for: std::time::Duration::from_secs(3600),
         });
-        let stalled = steam.downloading().expect("the stalled download");
+        let stalled = the_card(&steam).expect("the stalled download");
         assert_eq!(stalled.share, Some(0.4), "it keeps what it had reached");
         assert!(stalled.stuck);
     }

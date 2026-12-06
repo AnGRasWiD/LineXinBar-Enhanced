@@ -2336,6 +2336,8 @@ shell-steam-still-running = Steam est toujours en cours d’exécution.
 steam-remove-device-rules-explanation = Ce paquet permet à Steam d’accéder aux manettes compatibles. Sa suppression peut affecter leur détection.
 shell-download-and-set-up = Télécharger et configurer
 steam-controller-rules = Règles pour les manettes Steam
+steam-controller-rules-installing = Installation des règles pour les manettes Steam
+steam-controller-rules-removing = Suppression des règles pour les manettes Steam
 steam-device-rules-dont-remind = Non, ne plus me le rappeler
 
 shell-loading-your-library = Chargement de votre bibliothèque de jeux…

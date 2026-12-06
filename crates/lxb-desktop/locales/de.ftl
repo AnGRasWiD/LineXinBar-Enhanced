@@ -2336,6 +2336,8 @@ shell-steam-still-running = Steam läuft noch.
 steam-remove-device-rules-explanation = Dieses Paket gibt Steam Zugriff auf unterstützte Controller. Ohne das Paket erkennt Steam manche Controller möglicherweise nicht.
 shell-download-and-set-up = Herunterladen und einrichten
 steam-controller-rules = Regeln für Steam-Controller
+steam-controller-rules-installing = Regeln für Steam-Controller werden installiert
+steam-controller-rules-removing = Regeln für Steam-Controller werden entfernt
 steam-device-rules-dont-remind = Nein, nicht erneut fragen
 
 shell-loading-your-library = Deine Spielebibliothek wird geladen…

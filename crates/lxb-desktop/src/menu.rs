@@ -79,6 +79,29 @@ impl Program {
         }
     }
 
+    /// What a card in the corner says while this program is being taken off
+    /// the disk.
+    ///
+    /// The shell's own word with the program's name after it, which is what
+    /// five of the six want. The sixth is [`Program::SteamDevices`], whose name
+    /// is a phrase rather than a name — *Steam controller rules* — and a phrase
+    /// does not survive being glued to a verb in a language that inflects it:
+    /// the Polish card read "Usuwanie Reguły kontrolerów Steam" where the
+    /// sentence wants the genitive. Its card is written whole in the locale
+    /// instead, and the locale is the only place that can decline it.
+    ///
+    /// A sentence either way, so the card is [`steam::Coming::said`] with
+    /// nothing in front of it — see `Shell::uninstalls`, which is the one
+    /// caller.
+    pub fn removal_card(self) -> String {
+        match self {
+            Program::SteamDevices => {
+                crate::i18n::text("steam-controller-rules-removing").to_string()
+            }
+            _ => format!("{} {}", crate::i18n::builtin("Removing"), self.name()),
+        }
+    }
+
     /// The mark every panel of its removal wears — the same one its row wears,
     /// so the question is plainly about the thing that was pressed.
     pub fn mark(self) -> String {
