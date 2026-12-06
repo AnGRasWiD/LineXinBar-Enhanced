@@ -2802,6 +2802,20 @@ struct Uninstall {
     /// worked out from it, and a removal that read it again afterwards could
     /// read something else.
     data: uninstall::ItsData,
+    /// Whether the person who started this is still watching it.
+    ///
+    /// True until somebody presses "Carry on in the background" on the panel
+    /// over an install — the one way out of a panel that is otherwise a wait
+    /// with nothing to press. False from then on: the work goes on exactly as
+    /// it was and the shell still reports how it ended, and nothing about it is
+    /// raised over the user again, the setup an install leads to included. See
+    /// [`Shell::resume_the_steam_setup`].
+    ///
+    /// Never false for a removal. There is no such button on one — a removal is
+    /// seconds of disk that cannot be undone half done, and Back is held back
+    /// over it for the same reason — so nothing sets it, and the panel over it
+    /// is the only place its ending is told.
+    watched: bool,
 }
 
 /// What one removal is removing.
@@ -20587,7 +20601,25 @@ impl Shell {
                 // the bar, and the install it is part of has to stay in hand:
                 // dropping it here left a Flatpak that finished with nobody to
                 // take the next step, and the client was never fetched.
-                self.dialog.close();
+                //
+                // And it stays gone. Every install that keeps a panel in step
+                // with itself is told that nobody is watching it any more, so
+                // the next stage of it does not put the panel back over
+                // whatever the person went away to do — which is the whole of
+                // what the button says. See
+                // [`Self::walk_away_from_the_launcher_setup`].
+                self.walk_away_from_the_launcher_setup();
+                match self.uninstalling.as_mut() {
+                    Some(state) => {
+                        state.watched = false;
+                        self.dialog.close();
+                    }
+                    // An integration installing itself, which is not this
+                    // removal state at all.
+                    None => {
+                        self.close_dialog();
+                    }
+                }
             }
             menu::Command::SteamSetupInBackground => {
                 self.steam.let_the_setup_run_in_the_background();
@@ -20602,6 +20634,7 @@ impl Shell {
                         survey: uninstall::Survey::steam_package_install(false, "steam-devices"),
                         stage: Stage::Surveying,
                         data: uninstall::ItsData::Kept,
+            watched: true,
                     });
                     self.advance_uninstall();
                 }
@@ -20995,6 +21028,7 @@ impl Shell {
             // claimed to do more, so there is no second button on its question
             // and nothing to carry.
             data: uninstall::ItsData::Kept,
+            watched: true,
         });
         // Something has to be on screen while the survey finishes, on the rare
         // frames where it has not. Put it up first and then look: the usual
@@ -21104,7 +21138,7 @@ impl Shell {
         if matches!(step, Step::Nothing) {
             return;
         }
-        let Some((name, icon, program, data, installing, remnants)) = self.uninstalling.as_ref().map(|state| {
+        let Some((name, icon, program, data, installing, watched, remnants)) = self.uninstalling.as_ref().map(|state| {
             (
                 state.removing.name(),
                 state.removing.icon(),
@@ -21114,6 +21148,7 @@ impl Shell {
                 },
                 state.data,
                 state.removing.installing(),
+                state.watched,
                 match &state.removing {
                     Removing::ProgramData(program) => Some(*program),
                     _ => None,
@@ -21155,12 +21190,16 @@ impl Shell {
                 "shell-removing"
             })),
             Step::InstallationProgress(percent) => {
-                let note = crate::i18n::text("launcher-downloading-and-installing");
-                self.dialog.say(vec![
-                    dialog::Line::Heading(name),
-                    dialog::Line::Note(format!("{note} · {percent}%")),
-                    dialog::Line::Progress(percent),
-                ]);
+                // Nothing is brought up to date on a panel that is not there.
+                // See [`Uninstall::watched`].
+                if watched {
+                    let note = crate::i18n::text("launcher-downloading-and-installing");
+                    self.dialog.say(vec![
+                        dialog::Line::Heading(name),
+                        dialog::Line::Note(format!("{note} · {percent}%")),
+                        dialog::Line::Progress(percent),
+                    ]);
+                }
             }
             Step::Removed if installing => {
                 let package = self.uninstalling.as_ref().and_then(|state| match state.removing {
@@ -21186,8 +21225,7 @@ impl Shell {
                 }
                 let Some(flatpak) = package else {
                     if resume_setup {
-                        self.steam.begin();
-                        self.show_steam_panel();
+                        self.resume_the_steam_setup(watched);
                     } else {
                         self.say_and_acknowledge(icon, vec![
                             dialog::Line::Heading(name),
@@ -21199,7 +21237,15 @@ impl Shell {
                 lxb_steam::client::Where::prefer_flatpak(flatpak);
                 self.steam.look_for_the_client_again();
                 self.scan_the_bar_again();
-                self.open_steam_row(false);
+                if watched {
+                    self.open_steam_row(false);
+                } else {
+                    // The question the row would have asked — the controller
+                    // rules, which need an answer — is left for the next press
+                    // of the row: whoever started this install asked to be let
+                    // go of it, and the setup is the longer half of it.
+                    self.resume_the_steam_setup(false);
+                }
             }
             Step::Removed if let Some(program) = remnants => {
                 self.finish_uninstall();
@@ -21299,10 +21345,16 @@ impl Shell {
     /// Put up a panel with nothing to press, because the shell is busy behind
     /// it and there is nothing useful to offer until it is not.
     fn say_working(&mut self, note: &str) {
-        let (name, icon) = match self.uninstalling.as_ref() {
-            Some(state) => (state.removing.name(), state.removing.icon()),
+        let (name, icon, watched) = match self.uninstalling.as_ref() {
+            Some(state) => (state.removing.name(), state.removing.icon(), state.watched),
             None => return,
         };
+        // Nothing is put up for work somebody has walked away from: the panel
+        // is the thing they gave up, and raising it again is the shell chasing
+        // them. See [`Uninstall::watched`].
+        if !watched {
+            return;
+        }
         let from = self.dialog_origin();
         // A panel with a way out, on the same terms an install has one: a
         // removal takes as long and is just as much something to walk away
@@ -30172,6 +30224,7 @@ impl Shell {
                     survey: uninstall::Survey::native_package_install("retroarch"),
                     stage: Stage::Surveying,
                     data: uninstall::ItsData::Kept,
+            watched: true,
                 });
                 self.advance_uninstall();
             }
@@ -30286,6 +30339,7 @@ impl Shell {
             survey: uninstall::Survey::of(uninstall::Installed::ManagedDirectories(paths), uninstall::ItsData::Gone),
             stage: Stage::Surveying,
             data: uninstall::ItsData::Gone,
+            watched: true,
         });
         self.say_working(crate::i18n::text("label-checking"));
         self.advance_uninstall();
@@ -30411,6 +30465,7 @@ impl Shell {
             survey: uninstall::Survey::of(installed, data),
             stage: Stage::Surveying,
             data,
+            watched: true,
         });
         self.say_working(crate::i18n::text("label-checking"));
         self.advance_uninstall();
@@ -30583,6 +30638,25 @@ impl Shell {
                 percent.map_or(dialog::Line::Waiting, dialog::Line::Progress),
             ],
         );
+    }
+
+    /// Say that the person at the keyboard has asked a launcher's install to
+    /// carry on without them.
+    ///
+    /// What it costs is the watching, and the watching is exactly what the
+    /// panels over an install are for: each of these flags says that the panel
+    /// over that integration's install is up, and the next stage of the install
+    /// is what reads it. A flag left standing is a panel that comes back a
+    /// second after somebody said they were leaving — which is what a first
+    /// start of the Flatpak and a first set-up of Epic Games both did.
+    ///
+    /// Cleared together rather than by which panel is on screen, because
+    /// exactly one install runs at a time and the button is the same button on
+    /// all of them. A third integration that keeps a panel in step with itself
+    /// belongs here too.
+    fn walk_away_from_the_launcher_setup(&mut self) {
+        self.heroic_installing_panel = false;
+        self.ps3_setup_panel = false;
     }
 
     fn watching_launcher_setup(&self, icon: &str) -> bool {
@@ -32133,6 +32207,22 @@ impl Shell {
         self.needs_redraw = true;
     }
 
+    /// Come back to the setup an install was for.
+    ///
+    /// Watched, the panel goes up as it always did: whoever pressed the row is
+    /// waiting for it. Unwatched, the setup runs the same way the install that
+    /// led to it did — no panel, and the announcement when it is done — because
+    /// somebody who asked a launcher's install to carry on in the background
+    /// asked it of the whole thing and not of the package it began with. See
+    /// [`Uninstall::watched`] and [`Shell::say_steam_is_ready`].
+    fn resume_the_steam_setup(&mut self, watched: bool) {
+        self.steam.begin();
+        if !watched && self.steam.setting_up() {
+            self.steam.let_the_setup_run_in_the_background();
+        }
+        self.show_steam_panel();
+    }
+
     /// Apply one keystroke to whichever field of the sign-in panel is up.
     /// Returns whether there was one.
     fn type_into_steam(&mut self, stroke: keyboard::Stroke) -> bool {
@@ -32185,6 +32275,7 @@ impl Shell {
             survey: uninstall::Survey::steam_package_install(flatpak, "steam-installer"),
             stage: Stage::Surveying,
             data: uninstall::ItsData::Kept,
+            watched: true,
         });
         self.advance_uninstall();
         self.feed_installs();
