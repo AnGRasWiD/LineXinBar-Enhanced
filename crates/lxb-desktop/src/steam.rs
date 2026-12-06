@@ -2226,7 +2226,13 @@ impl Steam {
                     let label = crate::i18n::text("steam-account-signed-in");
                     format!("{label} · {package}")
                 } else {
-                    with_version(saved)?
+                    // The saved sign-in's own sentence names the version it is
+                    // for, so the note about which version is installed is not
+                    // added to it: "the native Steam sign-in was saved · the
+                    // native version is installed" says native twice, and the
+                    // row was two lines of it. Where there is no saved sign-in
+                    // to name a version, the note is the only thing that does.
+                    saved.or_else(|| with_version(None))?
                 }
             }
             other => other.said()?.to_owned(),
