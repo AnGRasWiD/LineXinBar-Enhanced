@@ -2314,11 +2314,37 @@ impl Heroic {
         }
     }
 
+    /// Which ways this machine could install Heroic, as `(native, flatpak)`:
+    /// what the rows that offer to fetch it choose between.
     pub fn installation_sources(&self) -> (bool, bool) {
         match self.inner.as_ref().map(|inner| &inner.found) {
             Some(Found::Absent { native, flatpak, .. }) => (*native, *flatpak),
             _ => (false, false),
         }
+    }
+
+    /// Which of Heroic's two versions is on the machine, as `(native, flatpak)`.
+    ///
+    /// The other question from [`Self::installation_sources`], which is which
+    /// ways this machine *could* install it — a machine with `flatpak` on its
+    /// PATH can install the Flatpak long before one is installed, and a menu
+    /// that said "installed" of either would be saying something nobody can
+    /// see. The Flatpak is the one with an application id; anything else found
+    /// is the native build.
+    pub fn installed_versions(&self) -> (bool, bool) {
+        match self.inner.as_ref().map(|inner| &inner.found) {
+            Some(Found::Here { id, .. }) => (id.is_none(), id.is_some()),
+            _ => (false, false),
+        }
+    }
+
+    /// Whether Heroic itself is on the machine, as against a package that
+    /// could be installed: the state its row says who is signed in in.
+    pub fn is_here(&self) -> bool {
+        matches!(
+            self.inner.as_ref().map(|inner| &inner.found),
+            Some(Found::Here { .. })
+        )
     }
 
     /// What pressing the row means now.

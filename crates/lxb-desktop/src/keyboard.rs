@@ -367,6 +367,20 @@ impl Shape {
         }
     }
 
+    /// How many columns wide the board is.
+    ///
+    /// The alphabet board is a keyboard's fifteen, which is what makes Tab one
+    /// and a half keys and the two Shifts the widths they are. The keypad is
+    /// three keys of one column each — a number pad and not a keyboard, and
+    /// half the width of the field it types into would be a keypad nobody
+    /// asked for.
+    pub fn columns(self) -> f32 {
+        match self {
+            Shape::Full => COLUMNS,
+            Shape::Digits => 3.0,
+        }
+    }
+
     /// How tall a row is drawn, as a share of a full keycap.
     ///
     /// The function row is a strip a little over half height, which is what a
@@ -412,11 +426,12 @@ impl Shape {
     /// The row is centred, which matters only for the function row: it is
     /// thirteen keys of one column in a grid of fifteen, and a real keyboard
     /// insets it the same way rather than stretching it to the width of the
-    /// block below.
+    /// block below. The keypad's rows are the full width of its own grid, so
+    /// there is nothing to centre and nothing inset.
     pub fn layout(self, row: usize) -> Vec<(f32, f32)> {
         let keys = self.spans(row);
         let width: f32 = keys.iter().map(|(_, span)| *span).sum();
-        let mut at = (COLUMNS - width) * 0.5;
+        let mut at = (self.columns() - width) * 0.5;
         keys.into_iter()
             .map(|(_, span)| {
                 let start = at;
@@ -1071,8 +1086,13 @@ fn row_spans(row: usize) -> Vec<(Key, f32)> {
 /// face, and the same key at every level of the board — and Back and Enter are
 /// the keys the alphabet board carries under the same names, so what they send
 /// is what they send wherever they are pressed.
+///
+/// One grid column each, so the keys are squares of the same size as the
+/// alphabet board's letters: a number pad is a small thing that stands over
+/// the corner of the field it types into, and not a keyboard's width of keys
+/// with three of them in it.
 fn digit_spans(row: usize) -> Vec<(Key, f32)> {
-    let digit = |character: char| (Key::Char(Cap::letter(character, character)), 5.0);
+    let digit = |character: char| (Key::Char(Cap::letter(character, character)), 1.0);
     match row {
         0 => vec![digit('1'), digit('2'), digit('3')],
         1 => vec![digit('4'), digit('5'), digit('6')],
@@ -1080,10 +1100,10 @@ fn digit_spans(row: usize) -> Vec<(Key, f32)> {
         _ => vec![
             (
                 Key::Named(crate::i18n::text("shell-back"), Stroke::BACKSPACE),
-                5.0,
+                1.0,
             ),
             digit('0'),
-            (Key::Named("Enter", Stroke::ENTER), 5.0),
+            (Key::Named("Enter", Stroke::ENTER), 1.0),
         ],
     }
 }
@@ -2573,12 +2593,14 @@ mod tests {
             Key::Char(Cap::letter('5', '5')),
             "the cursor does not start on the 5"
         );
+        assert_eq!(shape.columns(), 3.0, "a keypad is not a keyboard's width");
         for row in 0..shape.rows() {
             assert_eq!(shape.keys(row).len(), 3, "row {row} is not three keys");
             let width: f32 = shape.spans(row).iter().map(|(_, span)| *span).sum();
             assert!(
-                (width - COLUMNS).abs() < 1e-4,
-                "row {row} is {width} columns, not {COLUMNS}"
+                (width - shape.columns()).abs() < 1e-4,
+                "row {row} is {width} columns, not {}",
+                shape.columns()
             );
             assert_eq!(shape.layout(row).len(), 3, "row {row} does not lay out");
         }

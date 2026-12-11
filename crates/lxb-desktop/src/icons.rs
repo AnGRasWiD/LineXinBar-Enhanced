@@ -118,6 +118,10 @@ pub const KEY_SHIFT: &str = "lxb:key-shift";
 /// to fit inside one has a counter too small to stay open at the size a hint is
 /// drawn. See key-p.svg.
 pub const KEY_P: &str = "lxb:key-p";
+/// And the key the search is opened with, drawn as the mark printed on it:
+/// `/`, the key every program that searches anything opens its search with.
+/// See key-slash.svg.
+pub const KEY_SLASH: &str = "lxb:key-slash";
 /// The four arrow keys of the on-screen keyboard.
 ///
 /// Drawn rather than lettered because Roboto — which the shell bundles so it
@@ -999,7 +1003,7 @@ pub fn letter_mark(letter: char) -> Option<&'static str> {
 /// has these whatever is installed on the machine — which is what the
 /// quick-settings bars are *for* — and they are still drawings, editable in
 /// anything that opens an SVG rather than in a string literal.
-pub const BUILTIN: [(&str, &str); 163] = [
+pub const BUILTIN: [(&str, &str); 164] = [
     (VOLUME, include_str!("glyphs/volume.svg")),
     (VOLUME_MUTED, include_str!("glyphs/volume-muted.svg")),
     (BRIGHTNESS, include_str!("glyphs/brightness.svg")),
@@ -1042,6 +1046,7 @@ pub const BUILTIN: [(&str, &str); 163] = [
     (KEY_SUPER, include_str!("glyphs/key-super.svg")),
     (KEY_SHIFT, include_str!("glyphs/key-shift.svg")),
     (KEY_P, include_str!("glyphs/key-p.svg")),
+    (KEY_SLASH, include_str!("glyphs/key-slash.svg")),
     (ARROW_LEFT, include_str!("glyphs/arrow-left.svg")),
     (ARROW_DOWN, include_str!("glyphs/arrow-down.svg")),
     (ARROW_UP, include_str!("glyphs/arrow-up.svg")),
@@ -2961,16 +2966,17 @@ pub(crate) mod tests {
     fn every_built_in_glyph_ships_and_draws_something() {
         assert_eq!(
             BUILTIN.len(),
-            163,
+            164,
             "a speaker, a struck-out one, a sun, a note, the three transport \
              buttons and the second face of the middle one, a stick pointer, a \
              mixer, a \
              moon, a \
              bell, seven \
-             controller buttons, both sticks pressed and the four shoulder buttons, a mouse, seven keycaps — \
+             controller buttons, both sticks pressed and the four shoulder buttons, a mouse, eight keycaps — \
              the fifth being the Shift the friends panel is raised with, the \
-             sixth the bare P the floating video is reached by and the seventh \
-             the F10 the menu is raised with on a keyboard — four arrows, a \
+             sixth the bare P the floating video is reached by, the seventh the \
+             F10 the menu is raised with on a keyboard and the eighth the slash \
+             the bar is searched with — four arrows, a \
              keyboard folding away, a power \
              symbol, one per column of the category row — the open carton with \
              an arrow coming down into it that Software wears and the head of \
@@ -3117,6 +3123,7 @@ pub(crate) mod tests {
                 KEY_SUPER,
                 KEY_SHIFT,
                 KEY_P,
+                KEY_SLASH,
                 ARROW_LEFT,
                 ARROW_DOWN,
                 ARROW_UP,

@@ -1429,6 +1429,12 @@ const PAD_ACTIONS: &[(Buttons, Action)] = &[
     // The right stick pressed, which is the videos floating over the guide. See
     // [`Action::Floating`].
     (Buttons::R3, Action::Floating),
+    // And the left-hand button — the one branded Back, View, Share or Create —
+    // whose own press is the search: the one thing on the pad that is about
+    // looking something up rather than about where the cursor is standing. It
+    // keeps that only when it is pressed alone, which is why the two chords
+    // that spend it are read in [`pad_actions`] before this row is.
+    (Buttons::VIEW, Action::Search),
 ];
 
 /// What one frame of the Steam Controller is worth to the shell.
@@ -1465,6 +1471,14 @@ fn pad_actions(frame: &crate::steam_hid::Frame, chorded: &mut bool) -> Vec<Actio
         // other half of a chord and nothing else, or the picture would be taken
         // of one display and the flash answering for it drawn on the next.
         if photograph && *button == Buttons::R1 {
+            continue;
+        }
+        // View's own press is the search, and it is spent on the chord instead
+        // whenever the chord is what is being spelled: with Steam for the
+        // overlay, and with X for the keyboard. `held` rather than `pressed` on
+        // the X half, because a chord may be spelled in either order and one
+        // frame is all the two presses share when it is spelled at once.
+        if *button == Buttons::VIEW && (overlay || frame.held.has(Buttons::X)) {
             continue;
         }
         actions.push(*action);
@@ -2935,19 +2949,35 @@ mod tests {
         assert_eq!(pad_actions(&steam_up, &mut chorded), Vec::new());
         assert!(!chorded);
 
-        // View alone is still only the keyboard chord's modifier, whichever
-        // way round the two are pressed.
+        // View on its own is the search, and nothing else: the chord is what
+        // it is a modifier *for* rather than what it is.
         let view_only = pad_frame(Buttons::VIEW, Buttons::VIEW, Buttons::empty());
-        assert_eq!(pad_actions(&view_only, &mut chorded), Vec::new());
+        assert_eq!(
+            pad_actions(&view_only, &mut chorded),
+            vec![Action::Search]
+        );
 
         // And the keyboard is still reachable while both are held: `X` with
-        // View is that chord wherever Steam happens to be.
+        // View is that chord wherever Steam happens to be — and the press that
+        // spells it is not also a search.
         let with_x = pad_frame(
             Buttons::STEAM.union(Buttons::VIEW).union(Buttons::X),
             Buttons::X,
             Buttons::empty(),
         );
         assert_eq!(pad_actions(&with_x, &mut chorded), vec![Action::Keyboard]);
+
+        // The same when both halves land in one frame, which is all the two
+        // presses ever share.
+        let both_at_once = pad_frame(
+            Buttons::VIEW.union(Buttons::X),
+            Buttons::VIEW.union(Buttons::X),
+            Buttons::empty(),
+        );
+        assert_eq!(
+            pad_actions(&both_at_once, &mut chorded),
+            vec![Action::Keyboard]
+        );
     }
 
     /// A tap of the guide button on its own still opens the overlay, which is
@@ -2977,13 +3007,14 @@ mod tests {
         assert!(!chorded);
     }
 
-    /// `View` is only the chord's modifier, and `X` is not a table row at all:
-    /// what it means depends on whether `View` is held with it, which is the
-    /// one thing a table lookup cannot see. See [`the_pads_left_face_button_is_who_is_on_steam`].
+    /// `X` is not a table row at all: what it means depends on whether `View`
+    /// is held with it, which is the one thing a table lookup cannot see. See
+    /// [`the_pads_left_face_button_is_who_is_on_steam`]. `View` itself is a row
+    /// — the search — and only the two chords spend it.
     #[test]
     fn the_pads_chord_halves_do_nothing_apart() {
         assert_eq!(pad_action(Buttons::X), None);
-        assert_eq!(pad_action(Buttons::VIEW), None);
+        assert_eq!(pad_action(Buttons::VIEW), Some(Action::Search));
         // Nor does the left stick press, which means nothing to this shell at
         // all. The right one is the videos floating over the guide, and is the
         // same button on this pad as on every other, which is the whole of why

@@ -1653,6 +1653,7 @@ fn main() -> anyhow::Result<()> {
         guide: Guide::default(),
         outline: menu::Glide::default(),
         outline_away: false,
+        outline_bar: 0.0,
         switching: false,
         context_menu: menu::Menu::default(),
         friends: friends::Friends::default(),
@@ -4760,6 +4761,14 @@ struct Shell {
     /// Whether the outline was called away on the last frame, so that the
     /// frame it is called away on is told from the frames it spends there.
     outline_away: bool,
+    /// How much of the bar's own outline is being drawn: 0 none, 1 fully.
+    ///
+    /// The bar has no resting place for the outline the guide has — it is the
+    /// whole display and does not wear a frame — so this fades one in at the
+    /// screen's edge as something over the bar calls it away, and out again as
+    /// it grows back there. Nothing to do with the guide's, which rests on
+    /// what is chosen and never fades.
+    outline_bar: f32,
     /// Whether the deck is being walked with a modifier held down, which is
     /// what makes the modifier coming up a choice rather than a key going by.
     ///
@@ -7169,7 +7178,12 @@ impl Shell {
             // the board, a bubble, and the control the volume keys raise.
             || self.osk.is_moving()
             || self.notifications.is_moving()
-            || self.volume.is_moving();
+            || self.volume.is_moving()
+            // And the white outline the bar wears only while something over it
+            // has called it away: on the bar that is the one thing that keeps
+            // frames coming with nothing else on the screen moving.
+            || self.outline.is_moving()
+            || (self.outline_bar > 0.0 && self.outline_bar < 1.0);
         // And whether the *windows* under the glass are on their way, which is a
         // narrower thing than any of the above: the overview's flight, the cards'
         // glide, and the column's slide across a narrow display are the only
@@ -7782,6 +7796,53 @@ impl Shell {
                 height as f32,
                 ui::ease(panel.from_black_linear),
             );
+            // What has called the white outline off the start screen, if
+            // anything: the key the on-screen keyboard will send, the choice
+            // the power dialog is on, or the answer a centred panel's cursor is
+            // on. Built once and asked by both screens below — the guide's own
+            // outline, and the one the bar wears only while something is over
+            // it — so the two cannot disagree about where the next press lands.
+            //
+            // The keyboard first, because where more than one is up it is the
+            // inner one: a panel raised it for its field, and the key under the
+            // cursor is what a press is about to type. Each is asked on the
+            // terms the drawing asks it, so the outline never flies to a key
+            // that is not on this screen or not there to be looked at.
+            let h = height as f32;
+            // The outline while something over the start screen has called it
+            // away, kept here and laid on the finished scene below: the board
+            // and the panel a key belongs to are drawn after this point, and a
+            // frame pushed where it is worked out would be under the very key
+            // it is marking.
+            let mut outline_frame: Option<([f32; 4], f32, f32)> = None;
+            let called_away = |osk: &keyboard::Osk,
+                               dialog: &dialog::Dialog,
+                               guide: &Guide|
+             -> Option<([f32; 4], f32)> {
+                if board_here && keyboard_visible && osk.is_on_screen() {
+                    let (row, column) = osk.board.selected();
+                    Some(ui::keyboard_key_frame(
+                        osk.board.shape,
+                        row,
+                        column,
+                        width as f32,
+                        h,
+                        board_arrived,
+                    ))
+                } else if guide.power_open() {
+                    let at = ui::power_dialog_row_rect(
+                        width as f32,
+                        h,
+                        guide.power_items().len(),
+                        guide.power_index(),
+                    );
+                    Some((at, at[3] * 0.5))
+                } else if dialog.is_open() {
+                    ui::dialog_button_frame(width as f32, h, dialog, dialog.buttons.selected())
+                } else {
+                    None
+                }
+            };
             if menu_here {
                 // The guide is drawn over it, so anything of the bar still
                 // crossing the sidebar has to give way to the panel — wherever
@@ -7851,7 +7912,11 @@ impl Shell {
                 // them; it only has to travel itself when the choice crosses
                 // between the sidebar and the cards.
                 {
-                    let h = height as f32;
+                    // The bar's own fade belongs to the bar: while the guide is
+                    // up the outline rests on what is chosen there and never
+                    // fades, and a stale fade left standing would pop the frame
+                    // back on at the screen's edge the moment the guide closed.
+                    self.outline_bar = 0.0;
                     let age = self.guide.age();
                     let home_here = sized(panel.home_linear);
                     let start_card_rect_here = start_card_rect;
@@ -7941,46 +8006,12 @@ impl Shell {
                         )),
                         (one, other) => one.or(other),
                     };
-                    // And then the three things that call the outline *off* the
-                    // start screen: the key the keyboard will send, the choice
-                    // the power dialog is on, and the answer a panel's cursor
-                    // is on. The keyboard first, because where more than one is
-                    // up it is the inner one — a panel raised it for its field,
-                    // and the key under the cursor is what a press is about to
-                    // type. Each is asked on the terms the drawing asks it, so
-                    // the outline never flies to a key that is not on this
-                    // screen or not there to be looked at. It goes on its own
-                    // spring — seeded from where it stands, so it shrinks from
-                    // the start screen rather than appearing on the key — and
-                    // comes back the same way once whatever called it is gone.
-                    let away = if board_here && keyboard_visible && self.osk.is_on_screen() {
-                        let (row, column) = self.osk.board.selected();
-                        Some(ui::keyboard_key_frame(
-                            self.osk.board.shape,
-                            row,
-                            column,
-                            width as f32,
-                            h,
-                            board_arrived,
-                        ))
-                    } else if self.guide.power_open() {
-                        let at = ui::power_dialog_row_rect(
-                            width as f32,
-                            h,
-                            self.guide.power_items().len(),
-                            self.guide.power_index(),
-                        );
-                        Some((at, at[3] * 0.5))
-                    } else if self.dialog.is_open() {
-                        ui::dialog_button_frame(
-                            width as f32,
-                            h,
-                            &self.dialog,
-                            self.dialog.buttons.selected(),
-                        )
-                    } else {
-                        None
-                    };
+                    // And then whatever has called it off the start screen.
+                    // It goes there on its own spring — seeded from where it
+                    // stands, so it shrinks from the start screen rather than
+                    // appearing on the key — and comes back the same way once
+                    // whatever called it is gone. See `called_away` above.
+                    let away = called_away(&self.osk, &self.dialog, &self.guide);
                     let drawn = match (shown, away) {
                         (resting, Some((target, radius))) => {
                             if !self.outline_away {
@@ -8005,12 +8036,52 @@ impl Shell {
                         (None, None) => None,
                     };
                     if let Some((at, radius)) = drawn {
-                        scene.quads.push(ui::selection_frame(
-                                at,
-                                radius,
-                                (ui::guide_arrival(age) * (1.0 - mix) + mix) * sized(panel.home_linear),
-                                h,
-                            ));
+                        let alpha =
+                            (ui::guide_arrival(age) * (1.0 - mix) + mix) * sized(panel.home_linear);
+                        // A frame still standing on the start screen is the
+                        // guide's own and goes down with it; one that has left
+                        // for a key or an answer goes on the finished scene
+                        // below, over the panel that key belongs to.
+                        if self.outline_away {
+                            outline_frame = Some((at, radius, alpha));
+                        } else {
+                            scene.quads.push(ui::selection_frame(at, radius, alpha, h));
+                        }
+                    }
+                }
+            } else if focused {
+                // The white outline while the start screen fills the display.
+                // It has nowhere of its own to rest there — the bar is the
+                // whole screen and does not wear a frame — so it is drawn only
+                // while something over the bar has called it away: it fades in
+                // at the screen's own edge, shrinks onto the key or the answer,
+                // and grows back out again when that thing goes, taking the
+                // fade with it. See the guide's outline above, which is the
+                // same flight with a start screen that has somewhere to rest.
+                let away = called_away(&self.osk, &self.dialog, &self.guide);
+                self.outline_bar = approach(
+                    self.outline_bar,
+                    if away.is_some() { 1.0 } else { 0.0 },
+                    step,
+                );
+                if self.outline_bar > 0.0 {
+                    if !self.outline_away && away.is_some() {
+                        self.outline = menu::Glide::default();
+                        self.outline.towards(bar_rect, 0.0);
+                        self.outline_away = true;
+                    }
+                    if self.outline_away {
+                        let at = match &away {
+                            Some((target, _)) => self.outline.towards(*target, dt),
+                            None => self.outline.towards(bar_rect, dt),
+                        };
+                        if away.is_none() && !self.outline.is_moving() {
+                            self.outline_away = false;
+                        }
+                        let radius = away
+                            .map(|(_, radius)| radius)
+                            .unwrap_or(ui::CARD_RADIUS * h / 1080.0);
+                        outline_frame = Some((at, radius, self.outline_bar));
                     }
                 }
             }
@@ -8975,6 +9046,13 @@ impl Shell {
                     }
                 }
                 panel.menu_drawn = true;
+            }
+
+            // And the outline that left the start screen, on top of everything
+            // that called it away — the key it is standing on included. See
+            // `outline_frame`.
+            if let Some((at, radius, alpha)) = outline_frame {
+                scene.quads.push(ui::selection_frame(at, radius, alpha, h));
             }
 
             match gpu.render(
@@ -10526,6 +10604,11 @@ impl Shell {
                 self.close_friends();
                 self.toggle_keyboard();
             }
+            // The search, which is about the bar rather than about whatever
+            // the board would be typing into: the menu over the bar steps
+            // aside for it and the field opens with the board already up. See
+            // [`Shell::search_the_bar`].
+            Action::Search => self.search_the_bar(),
             // Ahead of everything that could be on screen, and it closes none
             // of it. A photograph is of what is in front of the user at that
             // instant, panels and boards and menus included: a chord that
@@ -10550,6 +10633,7 @@ impl Shell {
             Action::PretendAnInvite => self.pretend_an_invitation_arrived(),
             Action::PretendAnAgreement => self.pretend_an_agreement(),
             Action::PretendALibraryChoice => self.pretend_a_library_choice(),
+            Action::PretendAParentalPin => self.pretend_a_parental_pin(),
             Action::VolumeUp => self.change_volume(1),
             Action::VolumeDown => self.change_volume(-1),
             Action::VolumeMute => self.mute_volume(),
@@ -10561,6 +10645,18 @@ impl Shell {
             // press that walked the bar when there was no video would be one
             // control doing two things.
             Action::Floating => {}
+            // Back over the keypad that types a PIN is the board's own press:
+            // it puts the board away and leaves the panel standing, whose
+            // answers — the two that save the PIN among them — are then
+            // reachable again. Every other board over a password field is the
+            // panel's, because a password field with no board is a field
+            // nobody can fill in; the PIN's is the one that can be asked for
+            // again with the keyboard button, and its panel has something to
+            // say that the board would otherwise hold hostage. See
+            // [`Shell::raise_the_board`], which is that button's half.
+            Action::Back if self.steam_parental_pin.is_some() && self.osk.is_open() => {
+                self.close_the_board();
+            }
             Action::Back => self.on_back(),
             // The button that raises a menu about whatever is selected, and the
             // right button with it. There is nothing on a row being typed into
@@ -11660,12 +11756,48 @@ impl Shell {
         // board: whichever of the two is in front has the keys.
         self.guide.close();
         if here {
-            self.osk.open_here();
+            self.raise_the_board();
         } else {
             self.osk.open();
         }
         self.sync_surface_state();
         self.needs_redraw = true;
+    }
+
+    /// Raise the board over whichever field of the shell's own is waiting for
+    /// it, on the shape that field asks for.
+    ///
+    /// The Steam parental PIN is the one field that takes nothing but digits,
+    /// and it gets the keypad — the same board the panel raised by itself, so
+    /// a board put away with Back comes back as the one it was. Every other
+    /// field of the shell's own gets the whole board.
+    fn raise_the_board(&mut self) {
+        if self.steam_parental_pin.is_some() {
+            self.osk.open_digits();
+        } else {
+            self.osk.open_here();
+        }
+    }
+
+    /// Search the whole bar, from the control that asks for it.
+    ///
+    /// The same press the keyboard button makes on the start screen and on the
+    /// same terms — see [`Shell::offer_bar_search`] — with one difference:
+    /// this one is *about* searching, so a menu standing over the bar steps
+    /// out of the way for it rather than the press going on to raise a board
+    /// over the menu. A search that is already kept is typed into rather than
+    /// offered again, which is what the field's own button does too.
+    fn search_the_bar(&mut self) {
+        if !self.the_bar_takes_a_search() && self.guide.is_menu() {
+            // The search is the bar's, and the menu is in front of it: it
+            // steps back the way it does for anything else that takes the
+            // screen, and the field opens on the bar behind it.
+            self.guide.close();
+        }
+        if self.offer_bar_search() {
+            self.sync_surface_state();
+            self.needs_redraw = true;
+        }
     }
 
     /// Start the application the bar's cursor is on.
@@ -15048,9 +15180,19 @@ impl Shell {
         // or it drawn over what is.
         let bar_on_screen = matches!(self.guide.mode(), guide::Mode::BarOverApp)
             || (!self.guide.is_menu() && !self.app_in_front_of(self.focused_panel));
+        bar_on_screen && self.the_bar_could_be_searched()
+    }
+
+    /// The rest of [`Self::the_bar_takes_a_search`]: whether the bar could be
+    /// searched were it the thing on screen.
+    ///
+    /// Asked on its own by the two legends, where the guide may be the thing
+    /// on screen and the press would step out of its way first — so "the bar
+    /// is behind the menu" is not an answer to whether the button does
+    /// anything.
+    fn the_bar_could_be_searched(&self) -> bool {
         self.startup.ready
             && !self.is_leaving()
-            && bar_on_screen
             && !self.lattice.categories.is_empty()
             && !self.osk.is_open()
             && !self.dialog.is_open()
@@ -23339,6 +23481,27 @@ impl Shell {
     /// on "Ask every time", and wherever the one it names cannot take the game
     /// — asked on the shell's own panel once Steam has said how big it is. See
     /// [`Shell::offer_the_libraries`].
+    /// Ask for Steam's parental-control PIN as though an install had stopped
+    /// for it.
+    ///
+    /// `--debug-actions pin` only — see [`Action::PretendAParentalPin`] — and
+    /// it reaches Steam not at all: what it is for is looking at the panel,
+    /// the keypad that comes up for it and the outline that leaves the start
+    /// screen for the key, on a machine with no install behind a lock.
+    fn pretend_a_parental_pin(&mut self) {
+        tracing::warn!(
+            "--debug-actions pin: nothing is unlocked or installed, and this PIN is not Steam's"
+        );
+        // The game the number names is invented: the only thing that ever
+        // reaches Valve's client from here is a real install's own number, and
+        // a client that has no such game says so.
+        const INVENTED: u32 = 251570;
+        if self.steam_parental_pin.is_none() && !self.dialog.is_open() {
+            self.steam_parental_pin = Some((INVENTED, secret::Secret::default()));
+            self.show_steam_parental_pin(false);
+        }
+    }
+
     fn show_steam_parental_pin(&mut self, rejected: bool) {
         self.show_the_parental_pin_panel(rejected, None);
     }
@@ -27362,10 +27525,15 @@ impl Shell {
     /// The menu over the Epic Games row — see [`heroic::Heroic::row_menu`].
     fn epic_entry_menu(&self) -> Option<([f32; 4], Option<String>, Vec<menu::Entry>)> {
         let panel = self.panels.get(self.focused_panel)?;
+        let signed_in = signed_in_sentence(
+            self.heroic.account(),
+            self.heroic.is_here(),
+            settings::show_game_account_names(),
+        );
         let information = launcher_information_rows(
             heroic::TITLE,
-            self.heroic.installation_sources(),
-            None,
+            self.heroic.installed_versions(),
+            signed_in,
             self.heroic.saved_sign_ins(),
         );
         let mut rows = self.heroic.row_menu();
@@ -35873,6 +36041,10 @@ impl Shell {
             // is answered, so the legend and the panel cannot disagree about
             // it — see [`Shell::why_there_are_no_friends`].
             friends: self.why_there_are_no_friends().is_none(),
+            // Asked of the bar itself, which is what the press searches: it is
+            // the bar's field that opens, and a button that would open it over
+            // an application or behind a panel is not named.
+            search_can_start: self.the_bar_takes_a_search(),
             pad: settings::controller_in_hand(),
             // Never on the bar. The videos are reached from the guide and only
             // from the guide, so the press this corner would be naming is the
@@ -35956,6 +36128,10 @@ impl Shell {
             // question, asked in one place, so the legend and the panel cannot
             // disagree — see [`Shell::why_there_are_no_friends`].
             friends: self.why_there_are_no_friends().is_none(),
+            // The rest of what a search needs, without the line about the bar
+            // being the thing on screen: the menu is, and the press steps out
+            // of its way first — see [`Shell::search_the_bar`].
+            search_can_start: self.the_bar_could_be_searched(),
             pad: settings::controller_in_hand(),
             floating,
             // A search is the start screen's, and the menu is over it.
@@ -42441,6 +42617,10 @@ mod launcher_information_tests {
         // sign-in has no information to give.
         assert!(launcher_information_rows("Steam", (false, false), None, (false, false)).is_empty());
 
+        // Signed in, and a login saved on the disk behind it: one fact about
+        // the account, said once. The saved sign-in is what is left to say
+        // where there is no account to name — a client that is gone — and
+        // never a second row beside one.
         let rows = launcher_information_rows(
             "Steam",
             (true, false),
@@ -42450,11 +42630,7 @@ mod launcher_information_tests {
         let titles: Vec<&str> = rows.iter().map(|row| row.label.as_str()).collect();
         assert_eq!(
             titles,
-            vec![
-                "Native version installed",
-                "Signed in as someone",
-                "Native and Flatpak Steam sign-in saved"
-            ]
+            vec!["Native version installed", "Signed in as someone"]
         );
         assert!(
             rows.iter().all(|row| !row.enabled && row.reading),
@@ -42466,6 +42642,13 @@ mod launcher_information_tests {
             "the band is named on its first row"
         );
         assert_eq!(rows[1].stamp, None, "and named once");
+
+        // A sign-in that outlives the launcher: the only account fact there is
+        // to say, and said the same way.
+        let rows = launcher_information_rows("Steam", (false, false), None, (true, false));
+        let titles: Vec<&str> = rows.iter().map(|row| row.label.as_str()).collect();
+        assert_eq!(titles, vec!["Native Steam sign-in saved"]);
+        assert_eq!(rows[0].stamp.as_deref(), Some("Information"));
 
         // An account over a client that is not on the machine is a saved
         // sign-in, and the band says that in its own words: nothing about being
@@ -42531,8 +42714,12 @@ fn launcher_information_rows(
     }
     if let Some(sentence) = signed_in {
         rows.push(menu::Entry::new(menu::Command::Dismiss, sentence).reading());
-    }
-    if let Some(sentence) = crate::i18n::saved_launcher_sign_in(name, saved.0, saved.1) {
+    } else if let Some(sentence) = crate::i18n::saved_launcher_sign_in(name, saved.0, saved.1) {
+        // Only where nobody is signed in to it. A sign-in saved on a machine
+        // that still has the launcher is the same fact as an account said
+        // twice — the disk remembers a login because somebody signed in — and
+        // the band is read as a list of what *is*: signed in, or the sign-in
+        // that outlives a launcher that is gone. See [`signed_in_sentence`].
         rows.push(menu::Entry::new(menu::Command::Dismiss, sentence).reading());
     }
     // Named on its first row, which is how a band of a menu is labelled: a row
@@ -49277,6 +49464,8 @@ fn parse_timed_action(raw: &str) -> Result<(f32, Action), String> {
         "invite" => Action::PretendAnInvite,
         "agreement" => Action::PretendAnAgreement,
         "library" => Action::PretendALibraryChoice,
+        "pin" => Action::PretendAParentalPin,
+        "search" => Action::Search,
         "steam-overlay" => Action::SteamOverlay,
         "volume-up" => Action::VolumeUp,
         "volume-down" => Action::VolumeDown,
@@ -49409,6 +49598,10 @@ fn action_for_keysym(keysym: Keysym) -> Option<Action> {
         // own binding as this, and it is what makes the board drivable at all
         // on a machine with no pad plugged in.
         Keysym::XF86_Keyboard => Some(Action::Keyboard),
+        // And of the button that searches: `/`, which is the key every program
+        // that searches anything opens its search with, and the divide key on
+        // a keypad for the same reason the arrows above take both.
+        Keysym::slash | Keysym::KP_Divide => Some(Action::Search),
         // The three keys with a speaker printed on them. LineXinBar holds
         // these bindings itself and forwards them, for the reason it holds the
         // guide's — a game has the keyboard, and these are the keys somebody

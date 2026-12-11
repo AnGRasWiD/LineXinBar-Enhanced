@@ -178,6 +178,20 @@ pub enum Action {
     /// same reason as [`Action::Guide`]: the application the letters are meant
     /// for is the one holding the keys.
     Keyboard,
+    /// Search the whole bar: open the field that takes what is typed, and look
+    /// through every game this machine's libraries hold.
+    ///
+    /// The keyboard button's job on the start screen, given a control of its
+    /// own. Somebody holding a pad who wants to look a game up should not have
+    /// to know that the way to a search is the way to raise a keyboard — and
+    /// the keyboard's own button is a chord, which is one thing more to know
+    /// than a search should cost. `View` on the pad, `/` on a keyboard.
+    ///
+    /// Deliberately *not* honoured from outside, for the reason
+    /// [`Action::Menu`] is not: it is one of the shell's own screens, and while
+    /// an application holds the display there is nothing of the shell's for it
+    /// to be about.
+    Search,
     /// Raise or dismiss the context menu on whatever is selected — the short
     /// list of things that can be done to it, as against the one thing Accept
     /// does. Deliberately *not* honoured from outside: it is about something
@@ -249,6 +263,17 @@ pub enum Action {
     /// for the invented game, so the button that cannot be pressed is seen
     /// too, and choosing any of the others puts the panel away.
     PretendALibraryChoice,
+    /// Ask for Steam's parental-control PIN, as though an install had stopped
+    /// for it.
+    ///
+    /// **`--debug-actions pin` only, and nothing is unlocked or installed.**
+    /// The real one needs a game the account owns behind a parental lock; this
+    /// needs none of that, and the game it names is invented, so unlocking
+    /// reaches Steam with a game nobody asked for. What can be seen is the
+    /// panel, the keypad that comes up for it, the outline that leaves the
+    /// start screen for the key, and — with the PIN saved — the warning that
+    /// holds its confirm back.
+    PretendAParentalPin,
     /// Ask Valve's own overlay to come up over the game in front.
     ///
     /// Honoured from outside for the plainest reason of the four: there is

@@ -1,0 +1,23 @@
+<!--
+  The slash key, as the key is labelled.
+
+  The mark, because the mark is what is printed on it — and because the key has
+  no word: `/` is called the slash, the solidus, the divide key or the search
+  key depending on who is asked, and only the mark is the same to all of them.
+  It is the key every program that searches anything opens its search with, so
+  the mark beside the word needs no teaching.
+
+  Drawn on key-escape.svg's rule — no cap round it — and stroked at the weight
+  a keycap prints a glyph at. It leans the way the key leans: from the bottom
+  left to the top right, which is the way it is written and the way it is read.
+
+  lxb:shape — the material is computed from this outline. See
+  category-games.svg, which is where it is explained.
+-->
+
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <g fill="none" stroke="#fff" stroke-width="1.8"
+     stroke-linecap="round" stroke-linejoin="round">
+    <path d="M15.6 5.2 8.4 18.8"/>
+  </g>
+</svg>

@@ -2590,7 +2590,13 @@ pub fn build(
     // if it must, is never its last pair: that is the Guide, the one press that
     // works from everywhere.
     if let Some(legend) = legend {
-        let hints = searching_hints(legend.pad, legend.options, legend.friends, legend.search);
+        let hints = searching_hints(
+            legend.pad,
+            legend.options,
+            legend.friends,
+            legend.search,
+            legend.search_can_start,
+        );
         let (hints, size) = legend_that_fits_keeping_the_way_out(
             hints,
             &LegendSize {
@@ -5696,7 +5702,13 @@ pub fn build_guide(view: GuideView, width: f32, height: f32) -> Scene {
         // the two read as one row that never went away; where the column
         // carries it, it rides in with the column.
         let legend_ink = (age / GUIDE_SLIDE).clamp(0.0, 1.0);
-        let hints = guide_hints(legend.pad, legend.options, legend.friends, legend.floating);
+        let hints = guide_hints(
+            legend.pad,
+            legend.options,
+            legend.friends,
+            legend.floating,
+            legend.search_can_start,
+        );
         let size = LegendSize {
             glyph: START_HINT_GLYPH * scale,
             label: START_HINT_LABEL * scale,
@@ -11901,9 +11913,10 @@ const BOARD_MARGIN: f32 = 34.0;
 /// The guide's, unless the grid would not fit across the display — a narrow or
 /// rotated screen shrinks the whole board rather than letting it run off both
 /// sides, because a keyboard missing its outer columns is missing letters.
-fn board_scale(width: f32, height: f32) -> f32 {
+fn board_scale(shape: keyboard::Shape, width: f32, height: f32) -> f32 {
     let scale = guide_scale(height);
-    let natural = (KEY_UNIT * keyboard::COLUMNS + (BOARD_PADDING + BOARD_MARGIN) * 2.0) * scale;
+    let natural =
+        (KEY_UNIT * shape.columns() + (BOARD_PADDING + BOARD_MARGIN) * 2.0) * scale;
     if width > 0.0 && natural > width {
         scale * (width / natural)
     } else {
@@ -11936,8 +11949,8 @@ fn keys_height(shape: keyboard::Shape) -> f32 {
 /// which is what anything reading the board as an obstacle wants — see
 /// [`keyboard_panel_rect_at`].
 pub fn keyboard_panel_rect(shape: keyboard::Shape, width: f32, height: f32) -> [f32; 4] {
-    let scale = board_scale(width, height);
-    let w = (KEY_UNIT * keyboard::COLUMNS + BOARD_PADDING * 2.0) * scale;
+    let scale = board_scale(shape, width, height);
+    let w = (KEY_UNIT * shape.columns() + BOARD_PADDING * 2.0) * scale;
     let h = (keys_height(shape) + BOARD_PADDING * 2.0) * scale;
     [(width - w) * 0.5, height - BOARD_MARGIN * scale - h, w, h]
 }
@@ -11946,7 +11959,7 @@ pub fn keyboard_panel_rect(shape: keyboard::Shape, width: f32, height: f32) -> [
 /// plus its margin at 0, nothing at 1.
 fn keyboard_lift(shape: keyboard::Shape, width: f32, height: f32, arrived: f32) -> f32 {
     let [_, _, _, h] = keyboard_panel_rect(shape, width, height);
-    (1.0 - arrived).clamp(0.0, 1.0) * (h + BOARD_MARGIN * board_scale(width, height))
+    (1.0 - arrived).clamp(0.0, 1.0) * (h + BOARD_MARGIN * board_scale(shape, width, height))
 }
 
 /// Where the board's panel is *now*: the settled rectangle pushed back down
@@ -11978,7 +11991,7 @@ pub fn keyboard_key_rect(
     width: f32,
     height: f32,
 ) -> [f32; 4] {
-    let scale = board_scale(width, height);
+    let scale = board_scale(shape, width, height);
     let [panel_x, panel_y, _, _] = keyboard_panel_rect(shape, width, height);
     let unit = KEY_UNIT * scale;
     let gap = KEY_GAP * scale;
@@ -12041,7 +12054,7 @@ pub fn keyboard_key_frame(
     height: f32,
     arrived: f32,
 ) -> ([f32; 4], f32) {
-    let scale = board_scale(width, height);
+    let scale = board_scale(shape, width, height);
     let [x, y, w, h] = keyboard_key_rect(shape, row, column, width, height);
     (
         [x, y + keyboard_lift(shape, width, height, arrived), w, h],
@@ -12076,7 +12089,7 @@ pub fn build_keyboard(view: KeyboardView, width: f32, height: f32) -> Scene {
     let mut quads = Vec::new();
     let mut texts = Vec::new();
     let theme = theme();
-    let scale = board_scale(width, height);
+    let scale = board_scale(view.board.shape, width, height);
     let pulse = 0.5 + 0.5 * (view.time * std::f32::consts::TAU / PULSE_PERIOD).sin();
 
     // It rises from under the display's edge rather than fading in, and leaves
@@ -12825,7 +12838,7 @@ const START_HINT_STEP: f32 = PICKER_HINT_STEP;
 /// **Guide never does.** It is the one press that works from everywhere in this
 /// session, including out of an application that has taken the whole screen,
 /// and a legend that dropped it on some rows would be hiding the way out.
-fn start_hints(pad: bool, options: bool, friends: bool) -> Vec<Hint> {
+fn start_hints(pad: bool, options: bool, friends: bool, search: bool) -> Vec<Hint> {
     let one = |label, on_a_pad, otherwise| Hint {
         label,
         glyph: if pad { on_a_pad } else { otherwise },
@@ -12861,6 +12874,18 @@ fn start_hints(pad: bool, options: bool, friends: bool) -> Vec<Hint> {
             icons::KEY_SHIFT,
         ));
     }
+    // And the search, which is about the whole bar rather than about the row
+    // under the cursor: the same place in the row as the friends list, and for
+    // the same reason. The one pair here whose pad button is not a face
+    // button's own press — View is the keyboard chord's modifier, and this is
+    // what it does on its own.
+    if search {
+        hints.push(one(
+            crate::i18n::text("shell-search"),
+            icons::PAD_SELECT,
+            icons::KEY_SLASH,
+        ));
+    }
     // The button in the middle of the pad, and on a keyboard the one this shell
     // is reached by — see `action_for_keysym`, and the compositor's own
     // binding, which is what holds `Super` back from whatever is running.
@@ -12886,7 +12911,13 @@ fn start_hints(pad: bool, options: bool, friends: bool) -> Vec<Hint> {
 /// It is the only place the start screen names that button, because it is
 /// the only place it is not simply one step back — it undoes everything the
 /// search did at once.
-fn searching_hints(pad: bool, options: bool, friends: bool, search: Searching) -> Vec<Hint> {
+fn searching_hints(
+    pad: bool,
+    options: bool,
+    friends: bool,
+    search: Searching,
+    can_search: bool,
+) -> Vec<Hint> {
     let one = |label, on_a_pad, otherwise| Hint {
         label,
         glyph: if pad { on_a_pad } else { otherwise },
@@ -12897,7 +12928,7 @@ fn searching_hints(pad: bool, options: bool, friends: bool, search: Searching) -
         icons::KEY_ESCAPE,
     );
     match search {
-        Searching::No => start_hints(pad, options, friends),
+        Searching::No => start_hints(pad, options, friends, can_search),
         Searching::Typing => vec![
             one(
                 crate::i18n::text("shell-done"),
@@ -12912,7 +12943,7 @@ fn searching_hints(pad: bool, options: bool, friends: bool, search: Searching) -
             ),
         ],
         Searching::Looking => {
-            let mut hints = start_hints(pad, options, friends);
+            let mut hints = start_hints(pad, options, friends, can_search);
             let guide = hints.len().saturating_sub(1);
             hints.insert(guide, cancel);
             hints
@@ -12948,7 +12979,13 @@ fn searching_hints(pad: bool, options: bool, friends: bool, search: Searching) -
 /// by somebody who already knew: nothing anywhere named the press that goes to
 /// it, and nothing named what the buttons did once they were there. Each row
 /// is the same rule applied to whatever is answering the next press.
-fn guide_hints(pad: bool, options: bool, friends: bool, floating: Floating) -> Vec<Hint> {
+fn guide_hints(
+    pad: bool,
+    options: bool,
+    friends: bool,
+    floating: Floating,
+    search: bool,
+) -> Vec<Hint> {
     let one = |label, on_a_pad, otherwise| Hint {
         label,
         glyph: if pad { on_a_pad } else { otherwise },
@@ -13028,6 +13065,16 @@ fn guide_hints(pad: bool, options: bool, friends: bool, floating: Floating) -> V
             icons::KEY_SHIFT,
         ));
     }
+    // And the search of the whole bar, which the menu steps out of the way of.
+    // Between the friends list and the way out, where the start screen keeps
+    // it, so the one row that serves both screens names them in one order.
+    if search {
+        hints.push(one(
+            crate::i18n::text("shell-search"),
+            icons::PAD_SELECT,
+            icons::KEY_SLASH,
+        ));
+    }
     // The way out, and it is the way out of wherever the reader is standing: of
     // the menu, or — with the directions on a video — of the video and back to
     // the menu. One word, because from the reader's side it is one act.
@@ -13072,6 +13119,13 @@ pub struct Legend {
     /// offering something there is nothing behind. With Steam switched off in
     /// Settings, or nobody signed in, the word is simply not there.
     pub friends: bool,
+    /// Whether the search of the whole bar can be started from this screen.
+    ///
+    /// The same rule once more: a button that opens a field nothing can be
+    /// typed into — over an application, with a game starting, while a panel
+    /// already has the keys — is not named. See
+    /// `Shell::the_bar_could_be_searched`, which is what answers it.
+    pub search_can_start: bool,
     /// Whether the user's hands are on a pad rather than on a keyboard.
     pub pad: bool,
     /// What the videos floating over this screen are to the next press.
@@ -15107,7 +15161,13 @@ pub fn build_legend(
 
     let from = start
         .map(|legend| {
-            let hints = searching_hints(legend.pad, legend.options, legend.friends, legend.search);
+            let hints = searching_hints(
+            legend.pad,
+            legend.options,
+            legend.friends,
+            legend.search,
+            legend.search_can_start,
+        );
             let (hints, size) = legend_that_fits_keeping_the_way_out(
                 hints,
                 &base,
@@ -15124,7 +15184,13 @@ pub fn build_legend(
     let to = menu
         .map(|legend| {
             let line = guide_legend_line(guide, width, height);
-            let hints = guide_hints(legend.pad, legend.options, legend.friends, legend.floating);
+            let hints = guide_hints(
+            legend.pad,
+            legend.options,
+            legend.friends,
+            legend.floating,
+            legend.search_can_start,
+        );
             let (hints, size) = match line.room {
                 Some(room) => legend_that_fits_keeping_the_way_out(hints, &base, room),
                 None => (hints, size_of(&base)),
@@ -20518,24 +20584,25 @@ mod tests {
     /// [`the_legend_names_whichever_control_is_in_hand`].
     #[test]
     fn the_start_legend_names_whichever_control_is_in_hand() {
-        let glyphs = |pad, options, friends| -> Vec<&'static str> {
-            start_hints(pad, options, friends)
+        let glyphs = |pad, options, friends, search| -> Vec<&'static str> {
+            start_hints(pad, options, friends, search)
                 .iter()
                 .map(|hint| hint.glyph)
                 .collect()
         };
         assert_eq!(
-            glyphs(true, true, true),
+            glyphs(true, true, true, true),
             [
                 icons::PAD_SOUTH,
                 icons::PAD_NORTH,
                 icons::PAD_WEST,
+                icons::PAD_SELECT,
                 icons::PAD_GUIDE
             ],
-            "Accept, the menu button, the friends button and the one in the middle"
+            "Accept, the menu button, the friends button, the search and the one in the middle"
         );
         assert_eq!(
-            glyphs(false, true, true),
+            glyphs(false, true, true, true),
             [
                 icons::KEY_ENTER,
                 // The one place this legend leaves the keyboard, exactly as the
@@ -20543,43 +20610,53 @@ mod tests {
                 // anybody holding a pointer.
                 icons::MOUSE_RIGHT,
                 icons::KEY_SHIFT,
+                icons::KEY_SLASH,
                 icons::KEY_SUPER
             ]
         );
-        let words = |options, friends| -> Vec<&'static str> {
-            start_hints(true, options, friends)
+        let words = |options, friends, search| -> Vec<&'static str> {
+            start_hints(true, options, friends, search)
                 .iter()
                 .map(|hint| hint.label)
                 .collect()
         };
-        assert_eq!(words(true, true), ["Select", "Options", "Friends", "Guide"]);
         assert_eq!(
-            start_hints(false, true, true)
+            words(true, true, true),
+            ["Select", "Options", "Friends", "Search", "Guide"]
+        );
+        assert_eq!(
+            start_hints(false, true, true, true)
                 .iter()
                 .map(|hint| hint.label)
                 .collect::<Vec<_>>(),
-            words(true, true),
+            words(true, true, true),
             "the same acts, whichever control they are pressed on"
         );
         // A row with nothing to raise does not offer the button. The file
         // panel's own rule: a legend naming one that does nothing is worse than
         // naming none.
-        assert_eq!(words(false, true), ["Select", "Friends", "Guide"]);
+        assert_eq!(words(false, true, true), ["Select", "Friends", "Search", "Guide"]);
         // The same rule about Steam: with nobody signed in there is no friends
         // list for the button to raise, so the word is not there.
-        assert_eq!(words(true, false), ["Select", "Options", "Guide"]);
-        assert_eq!(words(false, false), ["Select", "Guide"]);
+        assert_eq!(words(true, false, true), ["Select", "Options", "Search", "Guide"]);
+        assert_eq!(words(false, false, true), ["Select", "Search", "Guide"]);
+        // And about the search: where the bar cannot be searched — over an
+        // application, with a panel holding the keys — the word is not there
+        // either.
+        assert_eq!(words(true, true, false), ["Select", "Options", "Friends", "Guide"]);
         // And the way out is on it whatever the row is. It is the one press
         // that works from everywhere in this session, and a legend that dropped
         // it on some rows would be hiding the way back.
         for options in [true, false] {
             for friends in [true, false] {
-                assert!(
-                    start_hints(true, options, friends)
-                        .iter()
-                        .any(|hint| hint.label == "Guide"),
-                    "the guide is always offered"
-                );
+                for search in [true, false] {
+                    assert!(
+                        start_hints(true, options, friends, search)
+                            .iter()
+                            .any(|hint| hint.label == "Guide"),
+                        "the guide is always offered"
+                    );
+                }
             }
         }
     }
@@ -20612,6 +20689,7 @@ mod tests {
         };
 
         let scene = drawn(Some(Legend {
+            search_can_start: false,
             options: true,
             friends: true,
             pad: true,
@@ -20687,6 +20765,7 @@ mod tests {
                 Typing::Nothing,
                 None,
                 Some(Legend {
+                    search_can_start: false,
                     options: true,
                     friends: true,
                     pad: true,
@@ -24827,6 +24906,7 @@ mod tests {
             &guide,
             &cards,
             Legend {
+                search_can_start: false,
                 options: true,
                 friends: true,
                 pad: true,
@@ -24892,21 +24972,27 @@ mod tests {
     #[test]
     fn the_guides_legend_offers_the_ways_out_of_it() {
         let words = |options, friends| {
-            guide_hints(true, options, friends, Floating::None)
+            guide_hints(true, options, friends, Floating::None, true)
                 .into_iter()
                 .map(|hint| hint.label)
                 .collect::<Vec<_>>()
         };
         assert_eq!(
             words(true, true),
-            ["Select", "Options", "Friends", "Back", "Return"]
+            ["Select", "Options", "Friends", "Search", "Back", "Return"]
         );
-        assert_eq!(words(false, true), ["Select", "Friends", "Back", "Return"]);
-        assert_eq!(words(true, false), ["Select", "Options", "Back", "Return"]);
-        assert_eq!(words(false, false), ["Select", "Back", "Return"]);
+        assert_eq!(
+            words(false, true),
+            ["Select", "Friends", "Search", "Back", "Return"]
+        );
+        assert_eq!(
+            words(true, false),
+            ["Select", "Options", "Search", "Back", "Return"]
+        );
+        assert_eq!(words(false, false), ["Select", "Search", "Back", "Return"]);
         for options in [true, false] {
             for friends in [true, false] {
-                let hints = guide_hints(true, options, friends, Floating::None);
+                let hints = guide_hints(true, options, friends, Floating::None, true);
                 assert!(
                     hints.iter().any(|hint| hint.label == "Back"),
                     "the way out is always offered"
@@ -24929,7 +25015,7 @@ mod tests {
     #[test]
     fn the_guides_legend_names_the_way_to_a_floating_video() {
         let row = |floating, pad| {
-            guide_hints(pad, true, true, floating)
+            guide_hints(pad, true, true, floating, true)
                 .into_iter()
                 .map(|hint| (hint.label, hint.glyph))
                 .collect::<Vec<_>>()
@@ -24944,7 +25030,7 @@ mod tests {
         // Nothing floating, nothing said — the row the menu has always drawn.
         assert_eq!(
             words(Floating::None, true),
-            ["Select", "Options", "Friends", "Back", "Return"]
+            ["Select", "Options", "Friends", "Search", "Back", "Return"]
         );
         // And with one there, one pair more, between what is done to the card
         // and the way out: it is somewhere else to stand rather than something
@@ -24957,6 +25043,7 @@ mod tests {
                 "Options",
                 "Picture-in-Picture",
                 "Friends",
+                "Search",
                 "Back",
                 "Return"
             ]
@@ -24983,7 +25070,7 @@ mod tests {
     #[test]
     fn the_legend_says_what_the_buttons_do_to_the_video_they_are_on() {
         let words = |floating, options| {
-            guide_hints(true, options, true, floating)
+            guide_hints(true, options, true, floating, true)
                 .into_iter()
                 .map(|hint| hint.label)
                 .collect::<Vec<_>>()
@@ -24994,7 +25081,7 @@ mod tests {
         // naming a button that does nothing is worse than naming none.
         assert_eq!(
             words(Floating::Directions, true),
-            ["Options", "Friends", "Back", "Return"]
+            ["Options", "Friends", "Search", "Back", "Return"]
         );
         // And the way back out is still Back, which is what the press does from
         // there — out of the video and into the menu behind it.
@@ -25003,7 +25090,10 @@ mod tests {
         assert!(!words(Floating::Directions, true).contains(&"Picture-in-Picture"));
         // Options comes and goes here on the menu's own rule, answered about
         // the window rather than about the card.
-        assert_eq!(words(Floating::Directions, false), ["Friends", "Back", "Return"]);
+        assert_eq!(
+            words(Floating::Directions, false),
+            ["Friends", "Search", "Back", "Return"]
+        );
     }
 
     /// A window following the thumb is a mode inside the mode, and its row is
@@ -25016,7 +25106,7 @@ mod tests {
     fn a_video_being_carried_says_how_to_put_it_down() {
         for options in [true, false] {
             for friends in [true, false] {
-                let hints = guide_hints(true, options, friends, Floating::Carried);
+                let hints = guide_hints(true, options, friends, Floating::Carried, true);
                 let words: Vec<_> = hints.iter().map(|hint| hint.label).collect();
                 assert_eq!(
                     words,
@@ -25027,10 +25117,10 @@ mod tests {
         }
         // One leaves it where it has been put and the other puts it back, on
         // the two buttons that mean exactly that everywhere else in the shell.
-        let hints = guide_hints(true, true, true, Floating::Carried);
+        let hints = guide_hints(true, true, true, Floating::Carried, true);
         assert_eq!(hints[0].glyph, icons::PAD_SOUTH);
         assert_eq!(hints[1].glyph, icons::PAD_EAST);
-        let keys = guide_hints(false, true, true, Floating::Carried);
+        let keys = guide_hints(false, true, true, Floating::Carried, true);
         assert_eq!(keys[0].glyph, icons::KEY_ENTER);
         assert_eq!(keys[1].glyph, icons::KEY_ESCAPE);
     }
@@ -25059,8 +25149,8 @@ mod tests {
                     step: START_HINT_STEP * scale,
                 };
                 // The most the row can ever carry: everything offered at once.
-                let hints = guide_hints(true, true, true, Floating::Offered);
-                assert_eq!(hints.len(), 6, "the longest row is six pairs");
+                let hints = guide_hints(true, true, true, Floating::Offered, true);
+                assert_eq!(hints.len(), 7, "the longest row is seven pairs");
                 let left = width - CORNER_INSET * scale - legend_ink(&hints, &size);
                 let [panel_x, _, panel_w, _] = sidebar_panel_rect(width, height);
                 let column = panel_x + panel_w + GUIDE_MARGIN * scale;
@@ -25455,7 +25545,7 @@ mod tests {
                     let line = guide_legend_line(&guide, width, height);
                     let room = line.room.expect("a narrow display's row is measured");
                     // The most the row can ever carry: everything offered at once.
-                    let hints = guide_hints(true, true, true, Floating::Offered);
+                    let hints = guide_hints(true, true, true, Floating::Offered, true);
                     let way_out = hints.last().map(|hint| hint.label);
                     let (fitted, cut) = legend_that_fits_keeping_the_way_out(hints, &size, room);
                     assert_eq!(
@@ -25496,6 +25586,7 @@ mod tests {
         guide.open();
         guide.backdate_open(2.0);
         let legend = Legend {
+            search_can_start: false,
             options: true,
             friends: true,
             pad: true,
@@ -25609,6 +25700,7 @@ mod tests {
         guide.backdate_open(1.0);
         let cards = [card("Celeste")];
         let legend = Legend {
+            search_can_start: false,
             options: true,
             friends: true,
             pad: true,
@@ -25668,6 +25760,7 @@ mod tests {
         guide.backdate_open(1.0);
         let cards = [card("Celeste")];
         let legend = Legend {
+            search_can_start: false,
             options: true,
             friends: true,
             pad: true,
@@ -25724,6 +25817,7 @@ mod tests {
         guide.backdate_open(1.0);
         let cards = [card("Celeste")];
         let legend = Legend {
+            search_can_start: false,
             options: true,
             friends: true,
             pad: true,
@@ -29465,17 +29559,19 @@ mod tests {
             "the keypad is all caps, with nothing drawn on it"
         );
 
-        // It stands where the alphabet board does and is the same width, only
-        // shorter: a keypad is not a second piece of furniture.
+        // It is compact where the alphabet board is wide: three keys across,
+        // centred like the other one and standing lower for its four rows.
         let full = keyboard_panel_rect(keyboard::Shape::Full, 1920.0, 1080.0);
         let digits = keyboard_panel_rect(keyboard::Shape::Digits, 1920.0, 1080.0);
         assert!(
-            (full[0] - digits[0]).abs() < 0.01,
+            (digits[0] - (1920.0 - digits[2] - digits[0])).abs() < 0.01,
             "the keypad is off centre"
         );
         assert!(
-            (full[2] - digits[2]).abs() < 0.01,
-            "the keypad is another width"
+            digits[2] < full[2] * 0.5,
+            "the keypad is {} wide against the board's {}",
+            digits[2],
+            full[2]
         );
         assert!(digits[3] < full[3], "a keypad is shorter than a board");
         assert!(digits[1] > full[1], "and it sits lower");
@@ -34351,22 +34447,25 @@ mod tests {
     #[test]
     fn the_legend_says_how_a_search_is_kept_and_given_up() {
         let words = |search| -> Vec<&'static str> {
-            searching_hints(true, true, true, search)
+            searching_hints(true, true, true, search, true)
                 .iter()
                 .map(|hint| hint.label)
                 .collect()
         };
         assert_eq!(
             words(Searching::No),
-            ["Select", "Options", "Friends", "Guide"]
+            ["Select", "Options", "Friends", "Search", "Guide"]
         );
         assert_eq!(words(Searching::Typing), ["Done", "Cancel", "Guide"]);
+        // Kept, the ordinary row with the way out of the search added before
+        // the Guide — and the search's own pair still there, since pressing it
+        // again is how the field is returned to.
         assert_eq!(
             words(Searching::Looking),
-            ["Select", "Options", "Friends", "Cancel", "Guide"]
+            ["Select", "Options", "Friends", "Search", "Cancel", "Guide"]
         );
         let glyphs = |pad| -> Vec<&'static str> {
-            searching_hints(pad, false, false, Searching::Typing)
+            searching_hints(pad, false, false, Searching::Typing, true)
                 .iter()
                 .map(|hint| hint.glyph)
                 .collect()
