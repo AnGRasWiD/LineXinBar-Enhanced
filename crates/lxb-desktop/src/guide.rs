@@ -523,14 +523,15 @@ pub const GUIDE_ENTRANCE: f32 = 0.73;
 /// And how long it takes to run all of that backwards on the way out.
 pub const GUIDE_LEAVE: f32 = 0.43;
 /// What the leave is multiplied by where the outline was standing on the start
-/// screen's own card, so that pressing it goes home a touch quicker.
+/// screen's own card, so that pressing it goes home quicker.
 ///
 /// The ordinary leave pays for the outline travelling to the window that is
 /// about to grow — see [`GUIDE_AIM`] — and this one is already on it: what is
 /// left is the window growing back with the ring on it, and the same share is
-/// taken off the window's own flight so the two keep step. See
+/// taken off the window's own flight so the two keep step. A quarter quicker
+/// than the rest, which is the one hand-over with nothing to travel. See
 /// [`Guide::on_the_start_card`].
-pub const START_CARD_LEAVE_SHARE: f32 = 0.88;
+pub const START_CARD_LEAVE_SHARE: f32 = 0.75;
 /// The column's own slide off to the left, on its own clock from the moment
 /// the menu is put away.
 const GUIDE_SLIDE_SECS: f32 = 0.22;

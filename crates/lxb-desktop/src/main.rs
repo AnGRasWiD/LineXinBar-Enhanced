@@ -48247,19 +48247,21 @@ fn smoothstep(t: f32) -> f32 {
 /// The ramp the start screen's own size runs on: its card growing out to fill
 /// the display, and shrinking back into it.
 ///
-/// Quadratic rather than the cubic [`smoothstep`] everything else here uses,
-/// and only a little softer at the ends: this is one picture changing size in
-/// place rather than a thing arriving from somewhere, so a long slow start
-/// reads as a wait before anything happens. In and out by the same amount, so
-/// that the shrink is the grow run backwards — see [`Guide::on_the_start_card`]
-/// for the one journey that is quicker still.
+/// It picks up speed through the middle and eases off into the end, and the
+/// shrink is the same run backwards. Steeper than the cubic [`smoothstep`] the
+/// rest of the shell moves on — see the ramp's own test — because this is one
+/// picture changing size in place rather than a thing arriving from somewhere:
+/// there is no distance to cover, so what a person is watching is the picture
+/// gathering speed and then settling, and a ramp that barely leans reads as a
+/// picture that simply got bigger. See [`Guide::on_the_start_card`] for the one
+/// journey that is quicker than the rest as well.
 fn sized(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     if t < 0.5 {
-        2.0 * t * t
+        4.0 * t * t * t
     } else {
         let back = 1.0 - t;
-        1.0 - 2.0 * back * back
+        1.0 - 4.0 * back * back * back
     }
 }
 
@@ -51424,11 +51426,12 @@ mod flight_tests {
         assert!((position - reversed - step).abs() < 1e-6);
     }
 
-    /// The start screen's own size runs on a quadratic, in and out by the same
-    /// amount: the shrink is the grow run backwards, and it leaves a little
-    /// softer than the cubic everything else here uses — see [`sized`].
+    /// The start screen's own size runs on a ramp that leans harder than the
+    /// cubic everything else here uses, in and out by the same amount: the
+    /// shrink is the grow run backwards, and the middle is where the speed is —
+    /// see [`sized`].
     #[test]
-    fn the_start_screens_size_runs_on_a_quadratic_ramp() {
+    fn the_start_screens_size_gathers_speed_and_settles() {
         assert_eq!(sized(0.0), 0.0);
         assert_eq!(sized(0.5), 0.5, "half the clock is half the way there");
         assert_eq!(sized(1.0), 1.0);
