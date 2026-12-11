@@ -1660,6 +1660,7 @@ steam-size-in-files = { $size } в { $count ->
    *[other] { $count } файлах
     }
 steam-library-from = { $said } · библиотека от { $when }
+steam-library-age = Библиотека от { $when }
 steam-refused-launch = Steam отказался запускать эту игру: { $refusal }
 steam-app-number = Приложение { $app }
 steam-agreement-before-install = { $total ->

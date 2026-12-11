@@ -1402,6 +1402,7 @@ steam-fetching-app = 正在获取 { $app }
 steam-removing-app = 正在移除 { $app }
 steam-size-in-files = { $count } 个文件共 { $size }
 steam-library-from = { $said } · 游戏库来自{ $when }
+steam-library-age = 图书馆来自 { $when }
 steam-refused-launch = Steam 不肯启动此游戏：{ $refusal }
 steam-app-number = 应用 { $app }
 steam-agreement-before-install = { $total ->

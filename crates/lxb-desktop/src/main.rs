@@ -13604,9 +13604,15 @@ impl Shell {
         } else {
             self.bar_entry_menu()
         };
-        let Some((anchor, title, entries)) = raised else {
+        let Some((anchor, title, mut entries)) = raised else {
             return;
         };
+        // What the panel is about to draw, measured before it does: a row that
+        // is there to be read wraps to the width of the panel, where one line
+        // would scroll the sentence sideways. The width is the one the panel
+        // *opens* at — a menu widened afterwards measures a line too narrow,
+        // which is a taller row and never a scrolling one.
+        self.measure_rows(&mut entries, height, 0.0, |entry| entry.reading);
 
         // How many rows this display has room for goes in with the entries: the
         // menu keeps it because where a long list is scrolled to is state, and
@@ -18675,7 +18681,7 @@ impl Shell {
             &invitations,
         );
         let height = self.focused_size().map_or(1080.0, |(_, height)| height);
-        self.measure_rows(&mut entries, height);
+        self.measure_rows(&mut entries, height, ui::NOTIFICATION_EXTRA_WIDTH, |_| true);
         entries
     }
 
@@ -18694,7 +18700,21 @@ impl Shell {
     /// Only the announcement panels are measured, of all the shell's menus.
     /// Every other row in the shell is named by the shell, in words chosen to
     /// fit; these carry a sentence written by whatever program sent it.
-    fn measure_rows(&mut self, entries: &mut [menu::Entry], height: f32) {
+    ///
+    /// `only` is which rows that is true of. Every row of an announcement
+    /// panel, and in a context menu only the rows that are there to be read: a
+    /// list of commands keeps one line each and *scrolls* a label that does not
+    /// fit, which is what keeps such a list scannable — see
+    /// [`ui::context_scrolling_label_width`]. A row that is there to be read is
+    /// the reason its panel was raised, and a sentence somebody has to chase
+    /// sideways is not read.
+    fn measure_rows(
+        &mut self,
+        entries: &mut [menu::Entry],
+        height: f32,
+        extra: f32,
+        only: impl Fn(&menu::Entry) -> bool,
+    ) {
         // A row that is there to be read is capped by the display rather than
         // by the three lines a row in a list gets: it is the reason its panel
         // was raised, so the only thing entitled to cut it short is the edge of
@@ -18704,8 +18724,8 @@ impl Shell {
         let Some(gpu) = self.gpu.as_mut() else {
             return;
         };
-        for entry in entries {
-            let (width, size) = ui::context_label_box(entry, ui::NOTIFICATION_EXTRA_WIDTH);
+        for entry in entries.iter_mut().filter(|entry| only(entry)) {
+            let (width, size) = ui::context_label_box(entry, extra);
             let cap = if entry.reading { read } else { listed };
             // Measured bold, which is how a row's label is drawn once the
             // highlight is on it — and a row that opens out under the highlight
@@ -18722,7 +18742,7 @@ impl Shell {
             let Some(detail) = entry.detail.as_deref() else {
                 continue;
             };
-            let (width, size) = ui::context_detail_box(entry, ui::NOTIFICATION_EXTRA_WIDTH);
+            let (width, size) = ui::context_detail_box(entry, extra);
             entry.detail_lines = gpu.lines_needed(detail, size, false, width, cap) as u8;
         }
     }
@@ -18779,7 +18799,7 @@ impl Shell {
             .group(1),
         );
         let height = self.focused_size().map_or(1080.0, |(_, height)| height);
-        self.measure_rows(&mut entries, height);
+        self.measure_rows(&mut entries, height, ui::NOTIFICATION_EXTRA_WIDTH, |_| true);
         entries
     }
 
@@ -26958,6 +26978,7 @@ impl Shell {
         let information = launcher_information_rows(
             heroic::TITLE,
             self.heroic.installation_sources(),
+            None,
             self.heroic.saved_sign_ins(),
         );
         let mut rows = self.heroic.row_menu();
@@ -29299,6 +29320,7 @@ impl Shell {
             launcher_information_rows(
                 proton::TITLE,
                 installed_versions(self.where_the_program_is(Program::Windows)),
+                None,
                 (false, false),
             ),
         );
@@ -29471,6 +29493,7 @@ impl Shell {
             launcher_information_rows(
                 ps3::TITLE,
                 installed_versions(self.ps3.installed_where()),
+                None,
                 (false, false),
             ),
         );
@@ -32659,6 +32682,7 @@ impl Shell {
         let information = launcher_information_rows(
             "RetroArch",
             installed_versions(self.retroarch.installed_where()),
+            None,
             (false, false),
         );
         let mut rows = retroarch::menu_rows(
@@ -32921,9 +32945,14 @@ impl Shell {
         let service = panel.cursor.current_entry(&self.lattice)?.service()?;
         let anchor = ui::launch_origin(panel.width as f32, panel.height as f32);
 
+        let signed_in = self
+            .steam
+            .account()
+            .map(|account| crate::message!("steam-signed-in", "name" => account));
         let information = launcher_information_rows(
             "Steam",
             installed_versions(self.steam.installed_where()),
+            signed_in,
             self.steam.saved_sign_ins(),
         );
         let mut rows = steam_service_menu_rows(
@@ -41980,14 +42009,20 @@ mod launcher_information_tests {
     fn a_launchers_menu_says_which_version_is_here_and_whose_sign_in_was_saved() {
         // Nothing to say, and so no band: a machine with no client and no saved
         // sign-in has no information to give.
-        assert!(launcher_information_rows("Steam", (false, false), (false, false)).is_empty());
+        assert!(launcher_information_rows("Steam", (false, false), None, (false, false)).is_empty());
 
-        let rows = launcher_information_rows("Steam", (true, false), (true, true));
+        let rows = launcher_information_rows(
+            "Steam",
+            (true, false),
+            Some("Signed in as someone".to_string()),
+            (true, true),
+        );
         let titles: Vec<&str> = rows.iter().map(|row| row.label.as_str()).collect();
         assert_eq!(
             titles,
             vec![
                 "Native version installed",
+                "Signed in as someone",
                 "Native and Flatpak Steam sign-in saved"
             ]
         );
@@ -42011,7 +42046,7 @@ mod launcher_information_tests {
         ];
         put_the_information_first(
             &mut menu,
-            launcher_information_rows("Steam", (false, true), (false, false)),
+            launcher_information_rows("Steam", (false, true), None, (false, false)),
         );
         let groups: Vec<u8> = menu.iter().map(|row| row.group).collect();
         assert_eq!(groups, vec![0, 1, 2, 2], "the band above, the rules kept");
@@ -42019,22 +42054,24 @@ mod launcher_information_tests {
 }
 
 /// What a launcher's own menu says about this machine: which of its versions
-/// is on it, and whose sign-in was saved.
+/// is on it, who is signed in, and whose sign-in was saved.
 ///
-/// Two facts, in a band of their own, as rows to be read rather than pressed —
-/// see [`menu::Entry::reading`]. They are the two that used to be the row's own
+/// Facts about the machine, in a band of their own, as rows to be read rather
+/// than pressed — see [`menu::Entry::reading`]. They used to be the row's own
 /// second line, where there is one line and no room: what they said there was
 /// one long sentence, "the native Steam sign-in was saved · the native version
 /// is installed", which says native twice and runs under the name of the row
 /// for two lines of it.
 ///
-/// `versions` are `(native, flatpak)` — once for what is installed, once for
-/// what has a sign-in saved. Nothing is added where nothing is true: a machine
-/// with no client and no saved sign-in has no information to give, and its menu
-/// then has no band at all.
+/// `installed` and `saved` are `(native, flatpak)` — once for what is on the
+/// machine, once for what has a sign-in saved — and `signed_in` is the sentence
+/// naming the account, where there is one. Nothing is added where nothing is
+/// true: a machine with no client, nobody signed in and no saved sign-in has no
+/// information to give, and its menu then has no band at all.
 fn launcher_information_rows(
     name: &str,
     installed: (bool, bool),
+    signed_in: Option<String>,
     saved: (bool, bool),
 ) -> Vec<menu::Entry> {
     let mut rows = Vec::new();
@@ -42046,6 +42083,9 @@ fn launcher_information_rows(
     };
     if let Some(key) = versions {
         rows.push(menu::Entry::new(menu::Command::Dismiss, crate::i18n::text(key)).reading());
+    }
+    if let Some(sentence) = signed_in {
+        rows.push(menu::Entry::new(menu::Command::Dismiss, sentence).reading());
     }
     if let Some(sentence) = crate::i18n::saved_launcher_sign_in(name, saved.0, saved.1) {
         rows.push(menu::Entry::new(menu::Command::Dismiss, sentence).reading());

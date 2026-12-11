@@ -1616,6 +1616,7 @@ steam-size-in-files = { $size } w { $count ->
    *[other] { $count } plikach
     }
 steam-library-from = { $said } · biblioteka z { $when }
+steam-library-age = biblioteka z { $when }
 steam-refused-launch = Steam nie uruchomił tej gry: { $refusal }
 steam-app-number = Aplikacja { $app }
 steam-agreement-before-install = { $total ->

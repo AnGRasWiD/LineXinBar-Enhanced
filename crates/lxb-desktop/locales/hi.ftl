@@ -1558,6 +1558,7 @@ steam-size-in-files = { $count ->
    *[other] { $count } फ़ाइलों
     } में { $size }
 steam-library-from = { $said } · लाइब्रेरी { $when } की
+steam-library-age = { $when } की लाइब्रेरी
 steam-refused-launch = Steam ने यह गेम शुरू करने से मना कर दिया: { $refusal }
 steam-app-number = ऐप { $app }
 steam-agreement-before-install = { $total ->

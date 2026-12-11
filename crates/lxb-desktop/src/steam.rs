@@ -2189,20 +2189,30 @@ impl Steam {
             };
             return Some(crate::i18n::text(label).to_string());
         }
+        // Nothing about the account: who is signed in is a fact about the
+        // machine rather than about what a press would do, and the menu over
+        // this row carries it — see [`crate::Shell::launcher_information_rows`].
+        // What is left for the row is the state of the client and, where the
+        // column is a memory, how old that memory is.
         let said = match &self.reach {
             lxb_steam::Reach::Restoring => {
-                crate::i18n::text("shell-connecting-to-steam").to_owned()
+                Some(crate::i18n::text("shell-connecting-to-steam").to_owned())
             }
             lxb_steam::Reach::Online if !self.has_client() => {
-                crate::i18n::text("steam-signed-in-client-not-installed").to_owned()
+                Some(crate::i18n::text("steam-client-not-installed").to_owned())
             }
-            lxb_steam::Reach::Online => crate::i18n::text("steam-account-signed-in").to_owned(),
-            other => other.said()?.to_owned(),
+            lxb_steam::Reach::Online => None,
+            other => Some(other.said()?.to_owned()),
         };
-        let Some(read_at) = self.library_as_of.filter(|_| self.has_client()) else {
-            return Some(said);
-        };
-        Some(crate::message!("steam-library-from", "said" => said, "when" => ago(read_at)))
+        let read_at = self.library_as_of.filter(|_| self.has_client());
+        match (said, read_at) {
+            (Some(said), Some(when)) => {
+                Some(crate::message!("steam-library-from", "said" => said, "when" => ago(when)))
+            }
+            (Some(said), None) => Some(said),
+            (None, Some(when)) => Some(crate::message!("steam-library-age", "when" => ago(when))),
+            (None, None) => None,
+        }
     }
 
     pub fn signed_in(&self) -> bool {
@@ -6784,20 +6794,20 @@ mod tests {
             "the Games row is built from this and nothing else says it changed"
         );
         assert!(!answered.account, "nobody signed in or out");
+        // The row says what a press would do and where the client is; the
+        // account and the sign-ins saved on the disk are facts about the
+        // machine, and they belong to the menu's information band. See
+        // [`crate::Shell::launcher_information_rows`].
         assert_eq!(
             steam.standing().as_deref(),
-            Some(crate::i18n::text("steam-signed-in-client-not-installed"))
+            Some(crate::i18n::text("steam-client-not-installed"))
         );
-        // A sign-in saved on the disk is not the row's to say, whatever the
-        // row is saying: it is a fact about the machine rather than about what
-        // a press would do, and it belongs to the menu's information band. See
-        // [`crate::Shell::launcher_information_rows`].
         for (native, flatpak) in [(true, false), (false, true), (true, true)] {
             steam.package_logins = [(false, native), (false, flatpak)];
             assert_eq!(steam.saved_sign_ins(), (native, flatpak));
             assert_eq!(
                 steam.standing().as_deref(),
-                Some(crate::i18n::text("steam-signed-in-client-not-installed"))
+                Some(crate::i18n::text("steam-client-not-installed"))
             );
         }
     }
