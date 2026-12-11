@@ -11903,18 +11903,18 @@ fn board_scale(width: f32, height: f32) -> f32 {
 /// height.
 ///
 /// Not `row * (KEY_HEIGHT + KEY_GAP)`: the function row is a half-height strip
-/// (see [`keyboard::row_scale`]), so everything below it sits higher than a
-/// uniform grid would put it.
-fn row_band(row: usize) -> (f32, f32) {
+/// (see [`keyboard::Shape::row_scale`]), so everything below it sits higher
+/// than a uniform grid would put it.
+fn row_band(shape: keyboard::Shape, row: usize) -> (f32, f32) {
     let top = (0..row)
-        .map(|above| keyboard::row_scale(above) * KEY_HEIGHT + KEY_GAP)
+        .map(|above| shape.row_scale(above) * KEY_HEIGHT + KEY_GAP)
         .sum();
-    (top, keyboard::row_scale(row) * KEY_HEIGHT)
+    (top, shape.row_scale(row) * KEY_HEIGHT)
 }
 
 /// How tall all the keys together are.
-fn keys_height() -> f32 {
-    let (top, height) = row_band(keyboard::ROW_COUNT - 1);
+fn keys_height(shape: keyboard::Shape) -> f32 {
+    let (top, height) = row_band(shape, shape.rows() - 1);
     top + height
 }
 
@@ -11923,17 +11923,17 @@ fn keys_height() -> f32 {
 /// Where it *settles*, that is. For where it is part-way through its travel —
 /// which is what anything reading the board as an obstacle wants — see
 /// [`keyboard_panel_rect_at`].
-pub fn keyboard_panel_rect(width: f32, height: f32) -> [f32; 4] {
+pub fn keyboard_panel_rect(shape: keyboard::Shape, width: f32, height: f32) -> [f32; 4] {
     let scale = board_scale(width, height);
     let w = (KEY_UNIT * keyboard::COLUMNS + BOARD_PADDING * 2.0) * scale;
-    let h = (keys_height() + BOARD_PADDING * 2.0) * scale;
+    let h = (keys_height(shape) + BOARD_PADDING * 2.0) * scale;
     [(width - w) * 0.5, height - BOARD_MARGIN * scale - h, w, h]
 }
 
 /// How far below its mark the board is drawn at `arrived`: the whole panel
 /// plus its margin at 0, nothing at 1.
-fn keyboard_lift(width: f32, height: f32, arrived: f32) -> f32 {
-    let [_, _, _, h] = keyboard_panel_rect(width, height);
+fn keyboard_lift(shape: keyboard::Shape, width: f32, height: f32, arrived: f32) -> f32 {
+    let [_, _, _, h] = keyboard_panel_rect(shape, width, height);
     (1.0 - arrived).clamp(0.0, 1.0) * (h + BOARD_MARGIN * board_scale(width, height))
 }
 
@@ -11948,23 +11948,35 @@ fn keyboard_lift(width: f32, height: f32, arrived: f32) -> f32 {
 /// reads as the board having wiped them out from a distance. Cutting at where
 /// it actually is hands each line back the instant the glass leaves it on the
 /// way down, too.
-pub fn keyboard_panel_rect_at(width: f32, height: f32, arrived: f32) -> [f32; 4] {
-    let [x, y, w, h] = keyboard_panel_rect(width, height);
-    [x, y + keyboard_lift(width, height, arrived), w, h]
+pub fn keyboard_panel_rect_at(
+    shape: keyboard::Shape,
+    width: f32,
+    height: f32,
+    arrived: f32,
+) -> [f32; 4] {
+    let [x, y, w, h] = keyboard_panel_rect(shape, width, height);
+    [x, y + keyboard_lift(shape, width, height, arrived), w, h]
 }
 
 /// Where one key sits, in display coordinates.
-pub fn keyboard_key_rect(row: usize, column: usize, width: f32, height: f32) -> [f32; 4] {
+pub fn keyboard_key_rect(
+    shape: keyboard::Shape,
+    row: usize,
+    column: usize,
+    width: f32,
+    height: f32,
+) -> [f32; 4] {
     let scale = board_scale(width, height);
-    let [panel_x, panel_y, _, _] = keyboard_panel_rect(width, height);
+    let [panel_x, panel_y, _, _] = keyboard_panel_rect(shape, width, height);
     let unit = KEY_UNIT * scale;
     let gap = KEY_GAP * scale;
     let padding = BOARD_PADDING * scale;
-    let (start, span) = keyboard::row_layout(row)
+    let (start, span) = shape
+        .layout(row)
         .get(column)
         .copied()
         .unwrap_or((0.0, 1.0));
-    let (top, tall) = row_band(row);
+    let (top, tall) = row_band(shape, row);
     [
         panel_x + padding + start * unit + gap * 0.5,
         panel_y + padding + top * scale,
@@ -11984,10 +11996,16 @@ pub fn keyboard_key_rect(row: usize, column: usize, width: f32, height: f32) -> 
 /// Points in the panel that are not on any key — the padding at the rim, the
 /// gaps between keys — are nothing rather than the nearest key. Half of
 /// clicking accurately is being able to miss.
-pub fn keyboard_key_at(x: f32, y: f32, width: f32, height: f32) -> Option<(usize, usize)> {
-    for row in 0..keyboard::ROW_COUNT {
-        for column in 0..keyboard::row_keys(row).len() {
-            let [kx, ky, kw, kh] = keyboard_key_rect(row, column, width, height);
+pub fn keyboard_key_at(
+    shape: keyboard::Shape,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+) -> Option<(usize, usize)> {
+    for row in 0..shape.rows() {
+        for column in 0..shape.keys(row).len() {
+            let [kx, ky, kw, kh] = keyboard_key_rect(shape, row, column, width, height);
             if x >= kx && x < kx + kw && y >= ky && y < ky + kh {
                 return Some((row, column));
             }
@@ -12033,8 +12051,9 @@ pub fn build_keyboard(view: KeyboardView, width: f32, height: f32) -> Scene {
     // on the keystroke that dismissed it would read as the shell having lost
     // it, so the same travel carries it back off the bottom.
     let arrived = view.arrived;
-    let [panel_x, panel_y, panel_w, panel_h] = keyboard_panel_rect(width, height);
-    let lift = keyboard_lift(width, height, arrived);
+    let shape = view.board.shape;
+    let [panel_x, panel_y, panel_w, panel_h] = keyboard_panel_rect(shape, width, height);
+    let lift = keyboard_lift(shape, width, height, arrived);
 
     quads.push(Quad {
         x: panel_x,
@@ -12062,7 +12081,8 @@ pub fn build_keyboard(view: KeyboardView, width: f32, height: f32) -> Scene {
     // to say and no longer the only one: a key holding the board down is drawn
     // differently, and it must be drawn that way whether or not the cursor
     // happens to be standing on it. See [`key_fill`].
-    let [hx, hy, hw, hh] = keyboard_key_rect(selected_row, selected_column, width, height);
+    let [hx, hy, hw, hh] =
+        keyboard_key_rect(shape, selected_row, selected_column, width, height);
     let glow = hh * 2.2;
     quads.push(Quad {
         x: hx + hw * 0.5 - glow * 0.5,
@@ -12074,9 +12094,9 @@ pub fn build_keyboard(view: KeyboardView, width: f32, height: f32) -> Scene {
         ..Quad::default()
     });
 
-    for row in 0..keyboard::ROW_COUNT {
-        for (column, key) in keyboard::row_keys(row).into_iter().enumerate() {
-            let [x, y, w, h] = keyboard_key_rect(row, column, width, height);
+    for row in 0..shape.rows() {
+        for (column, key) in shape.keys(row).into_iter().enumerate() {
+            let [x, y, w, h] = keyboard_key_rect(shape, row, column, width, height);
             let y = y + lift;
             let focused = (row, column) == (selected_row, selected_column);
             // Shift, Caps, Ctrl, Alt and AltGr stay drawn down after they are
@@ -12178,11 +12198,12 @@ pub fn build_keyboard(view: KeyboardView, width: f32, height: f32) -> Scene {
 
             // A letter is set larger than a word: the caps are read at a
             // glance while the cursor moves, and "Backspace" at the size of
-            // "g" would be a smear. The function row is smaller again, being
-            // half the height of the rest and none of the reason the board is
-            // on screen.
+            // "g" would be a smear. A short row is smaller again, being half
+            // the height of the rest and none of the reason the board is on
+            // screen — and on the keypad no row is short, so its digits are
+            // set like the letters they are.
             let label = key.cap(level);
-            let size = if row == 0 {
+            let size = if shape.row_scale(row) < 1.0 {
                 KEY_CAP_FUNCTION * scale
             } else if matches!(key, keyboard::Key::Char(..)) {
                 26.0 * scale
@@ -29166,14 +29187,17 @@ mod tests {
         )
     }
 
-    /// Every key, in reading order, with where it sits.
-    fn keys(width: f32, height: f32) -> Vec<(keyboard::Key, [f32; 4])> {
-        (0..keyboard::ROW_COUNT)
+    /// Every key of a shape, in reading order, with where it sits.
+    fn keys(shape: keyboard::Shape, width: f32, height: f32) -> Vec<(keyboard::Key, [f32; 4])> {
+        (0..shape.rows())
             .flat_map(|row| {
-                keyboard::row_keys(row)
+                shape
+                    .keys(row)
                     .into_iter()
                     .enumerate()
-                    .map(move |(column, key)| (key, keyboard_key_rect(row, column, width, height)))
+                    .map(move |(column, key)| {
+                        (key, keyboard_key_rect(shape, row, column, width, height))
+                    })
                     .collect::<Vec<_>>()
             })
             .collect()
@@ -29181,42 +29205,50 @@ mod tests {
 
     /// The hit test and the layout are one answer read two ways: the key
     /// under a point has to be the key drawn at that point, or the letter
-    /// typed is not the letter clicked.
+    /// typed is not the letter clicked. Both shapes are asked, because both
+    /// are drawn and both are clicked — the keypad is what a PIN is typed on.
     #[test]
     fn the_key_under_the_cursor_is_the_key_drawn_there() {
-        for (width, height) in [(1920.0, 1080.0), (1280.0, 800.0), (1080.0, 1920.0)] {
-            for row in 0..keyboard::ROW_COUNT {
-                for column in 0..keyboard::row_keys(row).len() {
-                    let [x, y, w, h] = keyboard_key_rect(row, column, width, height);
-                    // The middle of it, and each of its corners just inside.
-                    for (at_x, at_y) in [
-                        (x + w * 0.5, y + h * 0.5),
-                        (x + 0.5, y + 0.5),
-                        (x + w - 0.5, y + h - 0.5),
-                    ] {
-                        assert_eq!(
-                            keyboard_key_at(at_x, at_y, width, height),
-                            Some((row, column)),
-                            "{width}x{height}: ({at_x}, {at_y}) is not {row},{column}"
-                        );
+        for shape in [keyboard::Shape::Full, keyboard::Shape::Digits] {
+            for (width, height) in [(1920.0, 1080.0), (1280.0, 800.0), (1080.0, 1920.0)] {
+                for row in 0..shape.rows() {
+                    for column in 0..shape.keys(row).len() {
+                        let [x, y, w, h] = keyboard_key_rect(shape, row, column, width, height);
+                        // The middle of it, and each of its corners just inside.
+                        for (at_x, at_y) in [
+                            (x + w * 0.5, y + h * 0.5),
+                            (x + 0.5, y + 0.5),
+                            (x + w - 0.5, y + h - 0.5),
+                        ] {
+                            assert_eq!(
+                                keyboard_key_at(shape, at_x, at_y, width, height),
+                                Some((row, column)),
+                                "{shape:?} at {width}x{height}: {at_x},{at_y} is not {row},{column}"
+                            );
+                        }
                     }
                 }
-            }
 
-            // And off the board is nothing rather than the nearest key: half
-            // of being able to click accurately is being able to miss.
-            let [px, py, pw, ph] = keyboard_panel_rect(width, height);
-            assert_eq!(
-                keyboard_key_at(px - 4.0, py + ph * 0.5, width, height),
-                None
-            );
-            assert_eq!(
-                keyboard_key_at(px + pw * 0.5, py - 4.0, width, height),
-                None
-            );
-            assert_eq!(keyboard_key_at(0.0, 0.0, width, height), None);
-            // Including the panel's own padding, which is a keyboard's frame.
-            assert_eq!(keyboard_key_at(px + 1.0, py + 1.0, width, height), None);
+                // And off the board is nothing rather than the nearest key:
+                // half of being able to click accurately is being able to
+                // miss.
+                let [px, py, pw, ph] = keyboard_panel_rect(shape, width, height);
+                assert_eq!(
+                    keyboard_key_at(shape, px - 4.0, py + ph * 0.5, width, height),
+                    None
+                );
+                assert_eq!(
+                    keyboard_key_at(shape, px + pw * 0.5, py - 4.0, width, height),
+                    None
+                );
+                assert_eq!(keyboard_key_at(shape, 0.0, 0.0, width, height), None);
+                // Including the panel's own padding, which is a keyboard's
+                // frame.
+                assert_eq!(
+                    keyboard_key_at(shape, px + 1.0, py + 1.0, width, height),
+                    None
+                );
+            }
         }
     }
 
@@ -29224,41 +29256,53 @@ mod tests {
     fn the_board_stays_on_the_display_and_its_keys_never_overlap() {
         // Including the shapes a handheld and a rotated monitor actually
         // present: the board shrinks to fit rather than losing its outer
-        // columns, and a keyboard missing letters is not a keyboard.
-        for (width, height) in [
-            (1920.0, 1080.0),
-            (3840.0, 2160.0),
-            (1280.0, 800.0),
-            (1280.0, 400.0),
-            (1080.0, 1920.0),
-        ] {
-            let [px, py, pw, ph] = keyboard_panel_rect(width, height);
-            assert!(px >= 0.0 && py >= 0.0, "{width}x{height}: panel off screen");
-            assert!(
-                px + pw <= width + 0.01 && py + ph <= height + 0.01,
-                "{width}x{height}: panel runs off at {px}+{pw} / {py}+{ph}"
-            );
-            assert!(
-                (px - (width - pw - px)).abs() < 0.01,
-                "{width}x{height}: panel is not centred"
-            );
-
-            let laid_out = keys(width, height);
-            for (key, rect) in &laid_out {
-                let [x, y, w, h] = *rect;
-                assert!(w > 0.0 && h > 0.0, "{width}x{height}: {key:?} has no size");
+        // columns, and a keyboard missing letters is not a keyboard. Both
+        // boards are measured, because both are drawn.
+        for shape in [keyboard::Shape::Full, keyboard::Shape::Digits] {
+            for (width, height) in [
+                (1920.0, 1080.0),
+                (3840.0, 2160.0),
+                (1280.0, 800.0),
+                (1280.0, 400.0),
+                (1080.0, 1920.0),
+            ] {
+                let [px, py, pw, ph] = keyboard_panel_rect(shape, width, height);
                 assert!(
-                    x >= px && y >= py && x + w <= px + pw + 0.01 && y + h <= py + ph + 0.01,
-                    "{width}x{height}: {key:?} at {rect:?} is outside the panel"
+                    px >= 0.0 && py >= 0.0,
+                    "{shape:?} at {width}x{height}: panel off screen"
                 );
-            }
-            for (first, (left, a)) in laid_out.iter().enumerate() {
-                for (right, b) in laid_out.iter().skip(first + 1) {
-                    let apart = a[0] + a[2] <= b[0] + 0.01
-                        || b[0] + b[2] <= a[0] + 0.01
-                        || a[1] + a[3] <= b[1] + 0.01
-                        || b[1] + b[3] <= a[1] + 0.01;
-                    assert!(apart, "{width}x{height}: {left:?} and {right:?} overlap");
+                assert!(
+                    px + pw <= width + 0.01 && py + ph <= height + 0.01,
+                    "{shape:?} at {width}x{height}: panel runs off at {px}+{pw} / {py}+{ph}"
+                );
+                assert!(
+                    (px - (width - pw - px)).abs() < 0.01,
+                    "{shape:?} at {width}x{height}: panel is not centred"
+                );
+
+                let laid_out = keys(shape, width, height);
+                for (key, rect) in &laid_out {
+                    let [x, y, w, h] = *rect;
+                    assert!(
+                        w > 0.0 && h > 0.0,
+                        "{shape:?} at {width}x{height}: {key:?} has no size"
+                    );
+                    assert!(
+                        x >= px && y >= py && x + w <= px + pw + 0.01 && y + h <= py + ph + 0.01,
+                        "{shape:?} at {width}x{height}: {key:?} at {rect:?} is outside the panel"
+                    );
+                }
+                for (first, (left, a)) in laid_out.iter().enumerate() {
+                    for (right, b) in laid_out.iter().skip(first + 1) {
+                        let apart = a[0] + a[2] <= b[0] + 0.01
+                            || b[0] + b[2] <= a[0] + 0.01
+                            || a[1] + a[3] <= b[1] + 0.01
+                            || b[1] + b[3] <= a[1] + 0.01;
+                        assert!(
+                            apart,
+                            "{shape:?} at {width}x{height}: {left:?} and {right:?} overlap"
+                        );
+                    }
                 }
             }
         }
@@ -29268,7 +29312,7 @@ mod tests {
     fn every_key_is_drawn_and_labelled() {
         let mut model = keyboard::Board::default();
         let scene = board(1920.0, 1080.0, &model);
-        let expected = keys(1920.0, 1080.0);
+        let expected = keys(keyboard::Shape::Full, 1920.0, 1080.0);
         // The keys that carry a drawing instead of a word: the four arrows and
         // the way out.
         let pictured = expected
@@ -29347,12 +29391,79 @@ mod tests {
         );
     }
 
+    /// The keypad is the ten digits and the two keys that finish a PIN, and it
+    /// is drawn as one: nothing on it is a letter, and nothing on it is a
+    /// drawing either.
+    #[test]
+    fn the_keypad_carries_the_digits_and_starts_on_the_five() {
+        let mut model = keyboard::Board::of(keyboard::Shape::Digits);
+        // The cursor starts on the 5, the middle of the board: one short walk
+        // from all four digits of a PIN, wherever they fall.
+        assert_eq!(model.selected(), (1, 1));
+        assert_eq!(
+            keyboard::Shape::Digits.keys(1)[1].cap(keyboard::Level::Plain),
+            "5"
+        );
+
+        let scene = board(1920.0, 1080.0, &model);
+        let caps: Vec<String> = scene.texts.iter().map(|t| t.content.clone()).collect();
+        for wanted in [
+            "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "Back", "Enter",
+        ] {
+            assert!(caps.contains(&wanted.to_string()), "no {wanted} key");
+        }
+        assert_eq!(
+            caps.len(),
+            12,
+            "the keypad is twelve keys and no others: {caps:?}"
+        );
+        for unwanted in [
+            "q", "a", "z", "Esc", "F1", "Tab", "Caps", "Shift", "Ctrl", "Alt", "Space",
+        ] {
+            assert!(
+                !caps.contains(&unwanted.to_string()),
+                "a {unwanted} key on a board that takes four digits"
+            );
+        }
+        assert!(
+            !scene.quads.iter().any(is_icon),
+            "the keypad is all caps, with nothing drawn on it"
+        );
+
+        // It stands where the alphabet board does and is the same width, only
+        // shorter: a keypad is not a second piece of furniture.
+        let full = keyboard_panel_rect(keyboard::Shape::Full, 1920.0, 1080.0);
+        let digits = keyboard_panel_rect(keyboard::Shape::Digits, 1920.0, 1080.0);
+        assert!(
+            (full[0] - digits[0]).abs() < 0.01,
+            "the keypad is off centre"
+        );
+        assert!(
+            (full[2] - digits[2]).abs() < 0.01,
+            "the keypad is another width"
+        );
+        assert!(digits[3] < full[3], "a keypad is shorter than a board");
+        assert!(digits[1] > full[1], "and it sits lower");
+
+        // Pressing the key under the cursor types the digit on it, and moving
+        // off it moves what is typed.
+        assert_eq!(
+            model.press(),
+            keyboard::Press::Type(keyboard::Stroke::Char('5'))
+        );
+        model.move_selection(crate::guide::Move::Right);
+        assert_eq!(
+            model.press(),
+            keyboard::Press::Type(keyboard::Stroke::Char('6'))
+        );
+    }
+
     #[test]
     fn the_selected_key_is_lit_where_it_stands() {
         let mut model = keyboard::Board::default();
         let scene = board(1920.0, 1080.0, &model);
         let (row, column) = model.selected();
-        let [kx, ky, kw, kh] = keyboard_key_rect(row, column, 1920.0, 1080.0);
+        let [kx, ky, kw, kh] = keyboard_key_rect(model.shape, row, column, 1920.0, 1080.0);
 
         // Exactly one filled pane sits on the selected key: the lit capsule.
         // Its own chip is left out precisely so there is not a second.
@@ -29374,7 +29485,7 @@ mod tests {
         // And it travels with the cursor rather than staying put.
         model.move_selection(crate::guide::Move::Right);
         let (row, column) = model.selected();
-        let next = keyboard_key_rect(row, column, 1920.0, 1080.0);
+        let next = keyboard_key_rect(model.shape, row, column, 1920.0, 1080.0);
         let moved = board(1920.0, 1080.0, &model);
         assert!(next[0] > kx, "the cursor did not move");
         assert_eq!(on_the_key(&moved, next), vec![next]);
@@ -29387,7 +29498,8 @@ mod tests {
     #[test]
     fn the_board_travels_through_the_screens_edge_in_both_directions() {
         let model = keyboard::Board::default();
-        let [_, settled, panel_w, _] = keyboard_panel_rect(1920.0, 1080.0);
+        let [_, settled, panel_w, _] =
+            keyboard_panel_rect(model.shape, 1920.0, 1080.0);
         // The slab itself, which is the only quad as wide as the panel.
         let slab_top = |scene: &Scene| {
             scene
@@ -29434,7 +29546,8 @@ mod tests {
         // cannot drift apart.
         for step in 0..=10 {
             let arrived = step as f32 / 10.0;
-            let [_, top, _, _] = keyboard_panel_rect_at(1920.0, 1080.0, arrived);
+            let [_, top, _, _] =
+                keyboard_panel_rect_at(model.shape, 1920.0, 1080.0, arrived);
             assert!(
                 (at(arrived) - top).abs() < 0.01,
                 "at {arrived} the board is drawn at {} and reported at {top}",
@@ -29451,7 +29564,8 @@ mod tests {
     #[test]
     fn a_line_keeps_its_words_until_the_board_reaches_it() {
         let (width, height) = (1920.0, 1080.0);
-        let [px, settled, pw, _] = keyboard_panel_rect(width, height);
+        let shape = keyboard::Shape::Full;
+        let [px, settled, pw, _] = keyboard_panel_rect(shape, width, height);
         // A run across the middle of where the board will land, and one well
         // above it that the board never reaches at all.
         let line = |y: f32, content: &str| Text {
@@ -29472,7 +29586,7 @@ mod tests {
         let survives = |arrived: f32, y: f32| {
             let mut scene = Scene::default();
             scene.texts.push(line(y, "Invited you to play a game!"));
-            scene.hide_text_behind(keyboard_panel_rect_at(width, height, arrived));
+            scene.hide_text_behind(keyboard_panel_rect_at(shape, width, height, arrived));
             scene
                 .texts
                 .iter()
@@ -32224,7 +32338,7 @@ mod tests {
         let mut dialog = informed([200.0, 400.0, 380.0, 54.0]);
         let centred = dialog_rect(width, height, &dialog);
 
-        let board = height - keyboard_panel_rect(width, height)[1];
+        let board = height - keyboard_panel_rect(keyboard::Shape::Full, width, height)[1];
         let mut previous = centred[1];
         // Every step of the board's rise lifts the panel a little further, so
         // the two read as one movement rather than as a panel that jumped.

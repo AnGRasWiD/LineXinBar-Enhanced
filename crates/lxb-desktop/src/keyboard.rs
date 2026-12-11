@@ -309,10 +309,10 @@ const FUNCTION_KEYS: [&str; 12] = [
 /// right-hand Shift two and three quarters.
 pub const COLUMNS: f32 = 15.0;
 
-/// Rows on the board: the function row, the four character rows, and the
-/// bottom row carrying the modifiers, the space bar, the arrows and the way
-/// out.
-pub const ROW_COUNT: usize = 6;
+/// Rows on the alphabet board: the function row, the four character rows, and
+/// the bottom row carrying the modifiers, the space bar, the arrows and the
+/// way out. See [`Shape::rows`] for what other shapes have.
+const ROW_COUNT: usize = 6;
 
 /// Which row the function keys are on.
 const FUNCTION_ROW: usize = 0;
@@ -321,8 +321,9 @@ const FUNCTION_ROW: usize = 0;
 ///
 /// The function row is a strip a little over half height, which is what a
 /// keyboard that has one looks like, and what keeps thirteen keys nobody
-/// reaches for while typing a password from taking a sixth of the board.
-pub fn row_scale(row: usize) -> f32 {
+/// reaches for while typing a password from taking a sixth of the board. The
+/// keypad has no such row — see [`Shape::row_scale`].
+fn row_scale(row: usize) -> f32 {
     if row == FUNCTION_ROW {
         0.56
     } else {
@@ -330,10 +331,101 @@ pub fn row_scale(row: usize) -> f32 {
     }
 }
 
-/// Where the cursor starts. The home row's first letter, not the top-left
-/// function key: it is where a word starts, and it is roughly the middle of
-/// the board in both directions.
+/// Where the cursor starts on the alphabet board. The home row's first letter,
+/// not the top-left function key: it is where a word starts, and it is roughly
+/// the middle of the board in both directions.
 const HOME: (usize, usize) = (3, 1);
+
+/// Which board is up.
+///
+/// Two of them, and the difference is what the field under it will take: the
+/// alphabet with its function row, and the keypad a field that takes nothing
+/// but digits asks for — which in this shell is the Steam parental-control PIN,
+/// four numbers and no letters at all. A board offering every letter to
+/// somebody typing four digits is forty keys too many, and on a console driven
+/// by a thumb it is four rows of walking to reach the Enter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Shape {
+    /// The alphabet board: the function row, the four character rows, and the
+    /// bottom row carrying the modifiers, the space bar, the arrows and the
+    /// way out.
+    #[default]
+    Full,
+    /// The keypad: `1 2 3`, `4 5 6`, `7 8 9`, and the bottom row of Back, `0`
+    /// and Enter — three keys of five columns each, in the same grid the
+    /// alphabet board uses, so the keypad is the same width and stands where
+    /// the other one does.
+    Digits,
+}
+
+impl Shape {
+    /// How many rows the board has.
+    pub fn rows(self) -> usize {
+        match self {
+            Shape::Full => ROW_COUNT,
+            Shape::Digits => 4,
+        }
+    }
+
+    /// How tall a row is drawn, as a share of a full keycap.
+    ///
+    /// The function row is a strip a little over half height, which is what a
+    /// keyboard that has one looks like, and what keeps thirteen keys nobody
+    /// reaches for while typing a password from taking a sixth of the board.
+    /// The keypad has no such row: every key on it is one somebody presses.
+    pub fn row_scale(self, row: usize) -> f32 {
+        match self {
+            Shape::Full => row_scale(row),
+            Shape::Digits => 1.0,
+        }
+    }
+
+    /// Where the cursor starts: the key a thumb goes for first.
+    ///
+    /// The alphabet board's is the home row's first letter, and the keypad's
+    /// is the `5` — the middle of the three rows of digits, so that the four
+    /// numbers of a PIN are one short walk from the cursor rather than a row
+    /// of them.
+    pub fn home(self) -> (usize, usize) {
+        match self {
+            Shape::Full => HOME,
+            Shape::Digits => (1, 1),
+        }
+    }
+
+    /// The keys in one row, left to right, with how many grid columns each
+    /// spans.
+    pub fn spans(self, row: usize) -> Vec<(Key, f32)> {
+        match self {
+            Shape::Full => row_spans(row),
+            Shape::Digits => digit_spans(row),
+        }
+    }
+
+    /// The keys in one row, left to right.
+    pub fn keys(self, row: usize) -> Vec<Key> {
+        self.spans(row).into_iter().map(|(key, _)| key).collect()
+    }
+
+    /// Where each key in a row starts, and how wide it is, in grid columns.
+    ///
+    /// The row is centred, which matters only for the function row: it is
+    /// thirteen keys of one column in a grid of fifteen, and a real keyboard
+    /// insets it the same way rather than stretching it to the width of the
+    /// block below.
+    pub fn layout(self, row: usize) -> Vec<(f32, f32)> {
+        let keys = self.spans(row);
+        let width: f32 = keys.iter().map(|(_, span)| *span).sum();
+        let mut at = (COLUMNS - width) * 0.5;
+        keys.into_iter()
+            .map(|(_, span)| {
+                let start = at;
+                at += span;
+                (start, span)
+            })
+            .collect()
+    }
+}
 
 /// Where the keymap's keycodes start. 8 is the X11 offset every xkb keymap is
 /// written against, and 8 itself is evdev's reserved code, so the first key
@@ -673,6 +765,9 @@ const MOD_ALT: u32 = 1 << 3;
 /// The keys, and which one the cursor is on.
 #[derive(Debug, Default)]
 pub struct Board {
+    /// Which board this is, which every row, every key and the starting place
+    /// are read from.
+    pub shape: Shape,
     row: usize,
     column: usize,
     shift: Latch,
@@ -682,8 +777,21 @@ pub struct Board {
 }
 
 impl Board {
+    /// A board of a particular shape, with the cursor where that shape starts.
+    pub fn of(shape: Shape) -> Self {
+        Board {
+            shape,
+            row: shape.home().0,
+            column: shape.home().1,
+            ..Board::default()
+        }
+    }
+
     pub fn selected(&self) -> (usize, usize) {
-        (self.row, self.column.min(row_keys(self.row).len() - 1))
+        (
+            self.row,
+            self.column.min(self.shape.keys(self.row).len() - 1),
+        )
     }
 
     /// Whether Shift is armed or locked. Not what the caps say on its own —
@@ -759,7 +867,7 @@ impl Board {
     /// coordinates are refused rather than clamped: they come from a hit test
     /// that found nothing, and the nearest key is not what was pointed at.
     pub fn select(&mut self, row: usize, column: usize) -> bool {
-        if row >= ROW_COUNT || column >= row_keys(row).len() {
+        if row >= self.shape.rows() || column >= self.shape.keys(row).len() {
             return false;
         }
         let moved = (row, column) != self.selected();
@@ -779,21 +887,21 @@ impl Board {
         let (row, column) = self.selected();
         let (next_row, next_column) = match direction {
             Move::Left => {
-                let count = row_keys(row).len();
+                let count = self.shape.keys(row).len();
                 (row, (column + count - 1) % count)
             }
             Move::Right => {
-                let count = row_keys(row).len();
+                let count = self.shape.keys(row).len();
                 (row, (column + 1) % count)
             }
             Move::Up | Move::Down => {
-                let step = if direction == Move::Up {
-                    ROW_COUNT - 1
-                } else {
-                    1
-                };
-                let next_row = (row + step) % ROW_COUNT;
-                (next_row, nearest_column(row, column, next_row))
+                let rows = self.shape.rows();
+                let step = if direction == Move::Up { rows - 1 } else { 1 };
+                let next_row = (row + step) % rows;
+                (
+                    next_row,
+                    nearest_column(self.shape, row, column, next_row),
+                )
             }
         };
         let moved = (next_row, next_column) != (row, column);
@@ -805,7 +913,7 @@ impl Board {
     /// Press the key under the cursor.
     pub fn press(&mut self) -> Press {
         let (row, column) = self.selected();
-        let key = row_keys(row)[column];
+        let key = self.shape.keys(row)[column];
         match key {
             Key::Shift => {
                 self.shift = self.shift.pressed();
@@ -898,7 +1006,7 @@ impl Board {
 /// password should not take a sixth of the board — and the bottom row keeps
 /// only the two modifiers that can be reached without a chord, giving the
 /// space the rest would have taken to the arrow cluster and the way out.
-pub fn row_spans(row: usize) -> Vec<(Key, f32)> {
+fn row_spans(row: usize) -> Vec<(Key, f32)> {
     let mut keys: Vec<(Key, f32)> = Vec::new();
     match row {
         FUNCTION_ROW => {
@@ -957,6 +1065,29 @@ pub fn row_spans(row: usize) -> Vec<(Key, f32)> {
     keys
 }
 
+/// The keys of one row of the keypad, three to a row.
+///
+/// The digits are [`Cap::letter`]s of themselves — a keypad has no shifted
+/// face, and the same key at every level of the board — and Back and Enter are
+/// the keys the alphabet board carries under the same names, so what they send
+/// is what they send wherever they are pressed.
+fn digit_spans(row: usize) -> Vec<(Key, f32)> {
+    let digit = |character: char| (Key::Char(Cap::letter(character, character)), 5.0);
+    match row {
+        0 => vec![digit('1'), digit('2'), digit('3')],
+        1 => vec![digit('4'), digit('5'), digit('6')],
+        2 => vec![digit('7'), digit('8'), digit('9')],
+        _ => vec![
+            (
+                Key::Named(crate::i18n::text("shell-back"), Stroke::BACKSPACE),
+                5.0,
+            ),
+            digit('0'),
+            (Key::Named("Enter", Stroke::ENTER), 5.0),
+        ],
+    }
+}
+
 /// The caps of one character row: the layout's, or the ANSI/US fallback where
 /// nothing has said what the layout is.
 ///
@@ -992,40 +1123,24 @@ fn altgr_on_the_board() -> bool {
     CAPS.lock().unwrap().as_ref().is_some_and(|held| held.altgr)
 }
 
-/// The keys in one row, left to right.
-pub fn row_keys(row: usize) -> Vec<Key> {
+/// The keys in one row of the alphabet board, left to right.
+fn row_keys(row: usize) -> Vec<Key> {
     row_spans(row).into_iter().map(|(key, _)| key).collect()
-}
-
-/// Where each key in a row starts, and how wide it is, in grid columns.
-///
-/// The row is centred, which matters only for the function row: it is thirteen
-/// keys of one column in a grid of fifteen, and a real keyboard insets it the
-/// same way rather than stretching it to the width of the block below.
-pub fn row_layout(row: usize) -> Vec<(f32, f32)> {
-    let keys = row_spans(row);
-    let width: f32 = keys.iter().map(|(_, span)| *span).sum();
-    let mut at = (COLUMNS - width) * 0.5;
-    keys.into_iter()
-        .map(|(_, span)| {
-            let start = at;
-            at += span;
-            (start, span)
-        })
-        .collect()
 }
 
 /// The key in `row` whose middle is nearest the middle of the key currently
 /// selected in `from`.
-fn nearest_column(from: usize, column: usize, row: usize) -> usize {
+fn nearest_column(shape: Shape, from: usize, column: usize, row: usize) -> usize {
     let middle = |row: usize, column: usize| {
-        row_layout(row)
+        shape
+            .layout(row)
             .get(column)
             .map(|(start, span)| start + span * 0.5)
             .unwrap_or(COLUMNS * 0.5)
     };
     let wanted = middle(from, column);
-    row_layout(row)
+    shape
+        .layout(row)
         .iter()
         .enumerate()
         .min_by(|(_, (a, aw)), (_, (b, bw))| {
@@ -1807,7 +1922,7 @@ impl Osk {
         if !self.can_type() {
             return false;
         }
-        self.raise(false)
+        self.raise(false, Shape::Full)
     }
 
     /// Show it for a field of the shell's own — the password a removal has to
@@ -1822,7 +1937,14 @@ impl Osk {
     /// convenience — a password sent through the virtual keyboard would go to
     /// whichever client happens to hold the keys.
     pub fn open_here(&mut self) -> bool {
-        self.raise(true)
+        self.raise(true, Shape::Full)
+    }
+
+    /// The same, for one of the shell's own fields that takes nothing but
+    /// digits: the Steam parental-control PIN, which is four numbers and no
+    /// letters at all. See [`Shape::Digits`].
+    pub fn open_digits(&mut self) -> bool {
+        self.raise(true, Shape::Digits)
     }
 
     /// Offer the board for one of the shell's own fields, drawn by a panel
@@ -1873,8 +1995,8 @@ impl Osk {
         self.here
     }
 
-    fn raise(&mut self, here: bool) -> bool {
-        if self.open && self.here == here {
+    fn raise(&mut self, here: bool, shape: Shape) -> bool {
+        if self.open && self.here == here && self.board.shape == shape {
             return false;
         }
         self.open = true;
@@ -1893,11 +2015,7 @@ impl Osk {
         // Every latch cleared with it: a Ctrl left armed from the last time
         // the board was up would silently make the first key of this one a
         // shortcut.
-        self.board = Board {
-            row: HOME.0,
-            column: HOME.1,
-            ..Board::default()
-        };
+        self.board = Board::of(shape);
         // Nothing is done to the slide: it rises from wherever it is, which is
         // the bottom edge in the ordinary case and part of the way down in the
         // one that matters — a board asked for again while the last one is
@@ -2341,7 +2459,7 @@ mod tests {
 
     fn key_at(board: &Board) -> Key {
         let (row, column) = board.selected();
-        row_keys(row)[column]
+        board.shape.keys(row)[column]
     }
 
     /// A board with the cursor on one key.
@@ -2386,7 +2504,7 @@ mod tests {
     fn every_row_fits_the_grid_it_is_centred_in() {
         let _held = alone();
         for row in 0..ROW_COUNT {
-            let layout = row_layout(row);
+            let layout = Shape::Full.layout(row);
             assert!(!layout.is_empty(), "row {row} has no keys");
             let (start, span) = *layout.last().unwrap();
             assert!(
@@ -2413,7 +2531,10 @@ mod tests {
                 (width - COLUMNS).abs() < 1e-4,
                 "row {row} is {width} columns, not {COLUMNS}"
             );
-            assert!(row_layout(row)[0].0.abs() < 1e-4, "row {row} is inset");
+            assert!(
+                Shape::Full.layout(row)[0].0.abs() < 1e-4,
+                "row {row} is inset"
+            );
         }
     }
 
@@ -2431,6 +2552,109 @@ mod tests {
                 assert_eq!(scale, 1.0, "row {row} should be a full key tall");
             }
         }
+        // And the keypad has no short row at all: every key on it is one
+        // somebody presses.
+        for row in 0..Shape::Digits.rows() {
+            assert_eq!(Shape::Digits.row_scale(row), 1.0, "row {row} is short");
+        }
+    }
+
+    /// The keypad is the ten digits and the two keys that finish a PIN, three
+    /// to a row, and it starts on the 5 — the middle of the board, so no digit
+    /// of a PIN is more than a press or two away.
+    #[test]
+    fn the_keypad_is_the_digits_and_starts_on_the_five() {
+        let _held = alone();
+        let shape = Shape::Digits;
+        assert_eq!(shape.rows(), 4);
+        assert_eq!(shape.home(), (1, 1));
+        assert_eq!(
+            shape.keys(1)[1],
+            Key::Char(Cap::letter('5', '5')),
+            "the cursor does not start on the 5"
+        );
+        for row in 0..shape.rows() {
+            assert_eq!(shape.keys(row).len(), 3, "row {row} is not three keys");
+            let width: f32 = shape.spans(row).iter().map(|(_, span)| *span).sum();
+            assert!(
+                (width - COLUMNS).abs() < 1e-4,
+                "row {row} is {width} columns, not {COLUMNS}"
+            );
+            assert_eq!(shape.layout(row).len(), 3, "row {row} does not lay out");
+        }
+
+        // Every digit types itself, and the two keys that finish a PIN send
+        // what they send on the alphabet board.
+        let typed = |row, column| {
+            let mut board = Board::of(shape);
+            board.select(row, column);
+            board.press()
+        };
+        for (row, digits) in [(0, "123"), (1, "456"), (2, "789")] {
+            for (column, digit) in digits.chars().enumerate() {
+                assert_eq!(
+                    typed(row, column),
+                    Press::Type(Stroke::Char(digit)),
+                    "{digit} is not on {row},{column}"
+                );
+            }
+        }
+        assert_eq!(typed(3, 0), Press::Type(Stroke::BACKSPACE));
+        assert_eq!(typed(3, 1), Press::Type(Stroke::Char('0')));
+        assert_eq!(typed(3, 2), Press::Type(Stroke::ENTER));
+
+        // And nothing else is on it: every key of a keypad is one a PIN can
+        // use, which is the whole reason it is not the alphabet board.
+        for row in 0..shape.rows() {
+            for key in shape.keys(row) {
+                let usable = match key {
+                    Key::Char(cap) => matches!(
+                        cap.at(Level::Plain),
+                        Some(Stroke::Char(digit)) if digit.is_ascii_digit()
+                    ),
+                    Key::Named(_, Stroke::BACKSPACE | Stroke::ENTER) => true,
+                    _ => false,
+                };
+                assert!(usable, "{key:?} is on a board that takes four digits");
+            }
+        }
+    }
+
+    /// Walking the keypad: the cursor wraps around the board the same way it
+    /// does on the alphabet one, and lands on the key nearest across rather
+    /// than on the same column number.
+    #[test]
+    fn the_keypad_walks_the_way_the_board_does() {
+        let _held = alone();
+        let mut board = Board::of(Shape::Digits);
+        let digit = |character: char| Key::Char(Cap::letter(character, character));
+
+        // Right and Left wrap within the row.
+        board.move_selection(Move::Right);
+        assert_eq!(key_at(&board), digit('6'));
+        board.move_selection(Move::Right);
+        assert_eq!(key_at(&board), digit('4'), "Right did not wrap");
+        board.move_selection(Move::Left);
+        assert_eq!(key_at(&board), digit('6'), "Left did not wrap");
+
+        // Down from the middle of a row lands on the middle of the next one,
+        // and off the bottom it comes round to the top.
+        board.select(1, 1);
+        board.move_selection(Move::Down);
+        assert_eq!(key_at(&board), digit('8'));
+        board.move_selection(Move::Down);
+        assert_eq!(key_at(&board), digit('0'));
+        board.move_selection(Move::Down);
+        assert_eq!(key_at(&board), digit('2'));
+        board.move_selection(Move::Up);
+        assert_eq!(key_at(&board), digit('0'));
+
+        // Out-of-range coordinates are refused rather than clamped, as on the
+        // alphabet board — including the row count of the *other* shape, which
+        // is not this board's.
+        assert!(!board.select(4, 0));
+        assert!(!board.select(0, 3));
+        assert_eq!(board.selected(), (3, 1));
     }
 
     /// Whether this machine's xkeyboard-config can compile a layout, which is
@@ -3380,6 +3604,33 @@ mod tests {
             osk.is_open(),
             "a hand-summoned board on the home screen swallowed the field's own"
         );
+    }
+
+    /// A field of digits gets the keypad and a field of letters the whole
+    /// board, and asking for the other one is a reopening rather than a
+    /// board left over from last time.
+    #[test]
+    fn a_field_of_digits_brings_up_the_keypad() {
+        let _held = alone();
+        let mut osk = armed();
+        assert!(osk.open_digits());
+        assert!(osk.is_open());
+        assert!(osk.types_here(), "the keypad types into the shell's own field");
+        assert_eq!(osk.board.shape, Shape::Digits);
+        assert_eq!(osk.board.selected(), Shape::Digits.home());
+
+        // The same shape again is not a reopening, and neither is the board
+        // already up over a field of letters.
+        assert!(!osk.open_digits());
+        assert!(osk.open_here());
+        assert_eq!(osk.board.shape, Shape::Full);
+        assert_eq!(osk.board.selected(), Shape::Full.home());
+        assert!(!osk.open_here());
+
+        // And back, which resets the cursor onto the 5 rather than leaving it
+        // where the alphabet board had it.
+        assert!(osk.open_digits());
+        assert_eq!(osk.board.selected(), Shape::Digits.home());
     }
 
     #[test]

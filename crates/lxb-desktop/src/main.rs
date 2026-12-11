@@ -6824,7 +6824,7 @@ impl Shell {
             .get(focused_panel)
             .map(|panel| {
                 let (width, height) = (panel.width as f32, panel.height as f32);
-                let [_, top, _, _] = ui::keyboard_panel_rect(width, height);
+                let [_, top, _, _] = ui::keyboard_panel_rect(self.osk.board.shape, width, height);
                 (height - top) * board_arrived
             })
             .unwrap_or_default();
@@ -8322,6 +8322,7 @@ impl Shell {
                     // was still climbing towards it read as the shell erasing
                     // them from a distance.
                     scene.hide_text_behind(ui::keyboard_panel_rect_at(
+                        self.osk.board.shape,
                         width as f32,
                         height as f32,
                         board_arrived,
@@ -23223,7 +23224,10 @@ impl Shell {
         ];
         let from = self.dialog_origin();
         self.dialog.ask(from, Some(icons::STEAM.to_string()), lines, rows, 0);
-        self.osk.open_here();
+        // The keypad rather than the whole board: a PIN is four digits, and
+        // nothing else can be typed into it anyway. See
+        // [`keyboard::Osk::open_digits`].
+        self.osk.open_digits();
         self.sync_surface_state();
         self.needs_redraw = true;
     }
@@ -23264,7 +23268,9 @@ impl Shell {
             return;
         };
         if secret.typed() != 4 {
-            self.osk.open_here();
+            // Back up for the rest of the digits, on the same keypad it was
+            // typed on.
+            self.osk.open_digits();
             self.sync_surface_state();
             return;
         }
@@ -33300,7 +33306,9 @@ impl Shell {
         // display: it is on whichever screen Settings > Input names, and a
         // press on its keys has to land there. See [`Shell::keyboard_panel`].
         if index == self.keyboard_panel() && self.keyboard_visible() && self.osk.is_open() {
-            if let Some((row, column)) = ui::keyboard_key_at(x, y, width, height) {
+            if let Some((row, column)) =
+                ui::keyboard_key_at(self.osk.board.shape, x, y, width, height)
+            {
                 return Spot::Key(row, column);
             }
             if !self.osk.types_here() {
@@ -41746,8 +41754,11 @@ impl Shell {
         // as far as the user has been told, is gone.
         let board = (board_here && keyboard_visible && self.osk.is_open()).then(|| {
             let panel = &self.panels[index];
-            let [x, y, w, h] =
-                ui::keyboard_panel_rect(panel.width.max(16) as f32, panel.height.max(9) as f32);
+            let [x, y, w, h] = ui::keyboard_panel_rect(
+                self.osk.board.shape,
+                panel.width.max(16) as f32,
+                panel.height.max(9) as f32,
+            );
             [x as i32, y as i32, w.ceil() as i32, h.ceil() as i32]
         });
         clickable_region(state, board)
