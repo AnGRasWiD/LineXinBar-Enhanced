@@ -276,10 +276,7 @@ impl Overviews {
         self.anims
             .iter()
             .find(|anim| &anim.output == output)
-            .map(|anim| {
-                let p = anim.linear(now);
-                p * p * (3.0 - 2.0 * p)
-            })
+            .map(|anim| lxb_protocol::overview::eased(anim.linear(now)))
             .unwrap_or(0.0)
     }
 }

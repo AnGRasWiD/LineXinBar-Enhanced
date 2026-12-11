@@ -107,6 +107,27 @@ pub fn spring(position: f64, velocity: f64, target: f64, rate: f64, dt: f64) -> 
 /// decorating a window it does not draw.
 pub const FLIGHT: std::time::Duration = std::time::Duration::from_millis(300);
 
+/// The shape of that flight, over `0..1` of the clock.
+///
+/// Here beside the number and for the same reason: the compositor flies the
+/// windows while the shell flies the start screen beside them, and a window
+/// that gathered speed on one curve next to a picture that gathered it on
+/// another would be two objects doing the same thing differently.
+///
+/// It leans harder than a plain ease: the middle carries about three times the
+/// average speed, and either end is flat. What a person is watching is one
+/// object changing size — or one window flying into a card — with nothing to
+/// travel, so the gathering and the settling *are* the motion.
+pub fn eased(linear: f64) -> f64 {
+    let t = linear.clamp(0.0, 1.0);
+    if t < 0.5 {
+        4.0 * t * t * t
+    } else {
+        let back = 1.0 - t;
+        1.0 - 4.0 * back * back * back
+    }
+}
+
 /// The height every length the menu is laid out in is written against: a
 /// display this many lines tall draws the menu at a scale of one.
 const REFERENCE_HEIGHT: f64 = 1080.0;

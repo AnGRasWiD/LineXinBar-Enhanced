@@ -522,16 +522,6 @@ pub const GUIDE_AIM: f32 = 0.16;
 pub const GUIDE_ENTRANCE: f32 = 0.73;
 /// And how long it takes to run all of that backwards on the way out.
 pub const GUIDE_LEAVE: f32 = 0.43;
-/// What the leave is multiplied by where the outline was standing on the start
-/// screen's own card, so that pressing it goes home quicker.
-///
-/// The ordinary leave pays for the outline travelling to the window that is
-/// about to grow — see [`GUIDE_AIM`] — and this one is already on it: what is
-/// left is the window growing back with the ring on it, and the same share is
-/// taken off the window's own flight so the two keep step. A quarter quicker
-/// than the rest, which is the one hand-over with nothing to travel. See
-/// [`Guide::on_the_start_card`].
-pub const START_CARD_LEAVE_SHARE: f32 = 0.75;
 /// The column's own slide off to the left, on its own clock from the moment
 /// the menu is put away.
 const GUIDE_SLIDE_SECS: f32 = 0.22;
@@ -594,10 +584,6 @@ pub struct Guide {
     /// and it is drawn until it has: nothing on screen vanishes before its
     /// transition has ended.
     closed_at: Option<Instant>,
-    /// Whether the transition under way has the outline on the start screen's
-    /// own card, which is the one leave that is quicker than the rest. Set
-    /// where each of the two begins — see [`Self::on_the_start_card`].
-    on_the_start_card: bool,
     /// Eased position of the selected menu entry's chip, which slides down the
     /// column rather than jumping from row to row, and how fast it is going.
     menu_highlight: crate::menu::Glide,
@@ -1812,10 +1798,6 @@ impl Guide {
         self.mode = Some(Mode::Menu);
         // Where it was left last time, and the power button the first time.
         self.selected = Some(self.remembered.unwrap_or(Item::Power));
-        // The menu arrives on the card it was left on, so a menu opened on the
-        // start screen comes in on the start screen's card — which is the
-        // journey [`START_CARD_LEAVE_SHARE`] is about, the other way round.
-        self.on_the_start_card = self.selected == Some(Item::StartScreen);
         self.selected_column = 0;
         self.pressed = None;
         self.pane = Some(Pane::Menu);
@@ -1851,10 +1833,6 @@ impl Guide {
             // as a window card here: pressing it means going home, and the
             // start screen is the window that grows back.
             let resting = self.pane() == Pane::Windows && self.ball_is_on_the_card();
-            // And whether the card it is resting on is the start screen's own,
-            // which is the one leave that is quicker still: see
-            // [`START_CARD_LEAVE_SHARE`].
-            self.on_the_start_card = resting && self.selected == Some(Item::StartScreen);
             if resting {
                 // Already on the card the window will grow from: the ball has
                 // nowhere to go, so put it there at once instead of letting the
@@ -1886,33 +1864,8 @@ impl Guide {
     /// column comes in on, run the other way.
     pub fn leaving(&self) -> Option<f32> {
         let at = self.closed_at?;
-        let gone = (at.elapsed().as_secs_f32() - GUIDE_AIM).max(0.0) / self.leave_takes();
+        let gone = (at.elapsed().as_secs_f32() - GUIDE_AIM).max(0.0) / GUIDE_LEAVE;
         (gone < 1.0).then_some(gone)
-    }
-
-    /// How long this leave takes: [`GUIDE_LEAVE`], or its share of it where the
-    /// outline was standing on the start screen's own card when the menu was
-    /// put away. See [`START_CARD_LEAVE_SHARE`] and [`Self::on_the_start_card`],
-    /// which the shell reads to give the window the same share of its flight.
-    pub fn leave_takes(&self) -> f32 {
-        GUIDE_LEAVE
-            * if self.on_the_start_card {
-                START_CARD_LEAVE_SHARE
-            } else {
-                1.0
-            }
-    }
-
-    /// Whether the transition under way has the outline on the start screen's
-    /// own card: true while the menu arrives on it and while it leaves back to
-    /// it.
-    ///
-    /// Set where each of the two begins — [`Self::open`], from the selection it
-    /// opens on, and [`Self::close`], from where the outline is standing — so
-    /// that it cannot go stale while the menu is up and a selection is walked
-    /// along the column.
-    pub fn on_the_start_card(&self) -> bool {
-        self.on_the_start_card
     }
 
     /// How far the column's own glass has slid off to the left, 0 standing and

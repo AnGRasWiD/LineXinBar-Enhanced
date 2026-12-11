@@ -7264,26 +7264,7 @@ impl Shell {
             // Entering stretches the same way, so the hand-over to the column
             // is the exact reverse of the leave.
             let entering_menu = menu_here && self.guide.is_menu() && panel.home_linear < 1.0;
-            // A hand-over with the outline already standing on the start
-            // screen's own card — leaving from it, or arriving on it — is a
-            // touch quicker than the rest: the window is where the ring already
-            // is, so there is no journey for the slower one to pay for. The
-            // guide's own leave is shortened by the same share, which is what
-            // keeps the ring and the window in step. See
-            // [`guide::START_CARD_LEAVE_SHARE`].
-            let from_the_start_card =
-                (leaving_menu || entering_menu) && self.guide.on_the_start_card();
-            let step = dt / if leaving_menu || entering_menu {
-                HOME_FLIGHT
-                    * 1.33
-                    * if from_the_start_card {
-                        guide::START_CARD_LEAVE_SHARE
-                    } else {
-                        1.0
-                    }
-            } else {
-                HOME_FLIGHT
-            };
+            let step = dt / if leaving_menu || entering_menu { HOME_FLIGHT * 1.33 } else { HOME_FLIGHT };
             // The main window grows back while the column is still leaving.
             // The moment the menu is put away the outline starts landing on
             // that window — see [`Guide::aiming`] — and the window begins
@@ -48247,22 +48228,12 @@ fn smoothstep(t: f32) -> f32 {
 /// The ramp the start screen's own size runs on: its card growing out to fill
 /// the display, and shrinking back into it.
 ///
-/// It picks up speed through the middle and eases off into the end, and the
-/// shrink is the same run backwards. Steeper than the cubic [`smoothstep`] the
-/// rest of the shell moves on — see the ramp's own test — because this is one
-/// picture changing size in place rather than a thing arriving from somewhere:
-/// there is no distance to cover, so what a person is watching is the picture
-/// gathering speed and then settling, and a ramp that barely leans reads as a
-/// picture that simply got bigger. See [`Guide::on_the_start_card`] for the one
-/// journey that is quicker than the rest as well.
+/// The compositor's own flight, and not a curve of this shell's: the windows
+/// fly into their cards while this picture shrinks into its own, and the two
+/// only move as one object if they are the same shape. See
+/// [`lxb_protocol::overview::eased`], which is where it is written down.
 fn sized(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    if t < 0.5 {
-        4.0 * t * t * t
-    } else {
-        let back = 1.0 - t;
-        1.0 - 4.0 * back * back * back
-    }
+    lxb_protocol::overview::eased(f64::from(t)) as f32
 }
 
 /// A rectangle on its way somewhere, and how fast each of its edges is going.
