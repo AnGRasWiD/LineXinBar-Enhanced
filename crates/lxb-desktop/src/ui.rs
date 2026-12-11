@@ -11252,6 +11252,18 @@ pub fn dialog_button_rect(
         .copied()
 }
 
+/// The same chip for the outline to land on: the rectangle, and the radius the
+/// answer is drawn at — a capsule, so half its height.
+pub fn dialog_button_frame(
+    width: f32,
+    height: f32,
+    dialog: &Dialog,
+    index: usize,
+) -> Option<([f32; 4], f32)> {
+    let at = dialog_button_rect(width, height, dialog, index)?;
+    Some((at, at[3] * 0.5))
+}
+
 /// Where the panel is when it is `progress` of the way out of the control that
 /// opened it.
 ///
@@ -12012,6 +12024,29 @@ pub fn keyboard_key_at(
         }
     }
     None
+}
+
+/// Where the outline goes when the keyboard is what is being answered: the key
+/// under the cursor, where it is drawn `arrived` of the way up, and the radius
+/// that key is drawn at.
+///
+/// The same rectangle [`build_keyboard`] draws the key on, lifted with the
+/// board, so a frame that is on its way to the key and one that is riding it
+/// up cannot disagree.
+pub fn keyboard_key_frame(
+    shape: keyboard::Shape,
+    row: usize,
+    column: usize,
+    width: f32,
+    height: f32,
+    arrived: f32,
+) -> ([f32; 4], f32) {
+    let scale = board_scale(width, height);
+    let [x, y, w, h] = keyboard_key_rect(shape, row, column, width, height);
+    (
+        [x, y + keyboard_lift(shape, width, height, arrived), w, h],
+        KEY_RADIUS * scale,
+    )
 }
 
 /// Everything [`build_keyboard`] draws from.
@@ -29455,6 +29490,60 @@ mod tests {
         assert_eq!(
             model.press(),
             keyboard::Press::Type(keyboard::Stroke::Char('6'))
+        );
+    }
+
+    /// The outline's target for the keyboard is the key itself, at the height
+    /// it is drawn: a frame riding the board up cannot drift from the key it
+    /// is on.
+    #[test]
+    fn the_keyboard_offers_the_key_under_the_cursor_to_the_outline() {
+        let shape = keyboard::Shape::Digits;
+        let mut model = keyboard::Board::of(shape);
+        model.move_selection(crate::guide::Move::Right);
+        let (row, column) = model.selected();
+
+        let (at, radius) = keyboard_key_frame(shape, row, column, 1920.0, 1080.0, 1.0);
+        assert_eq!(
+            at,
+            keyboard_key_rect(shape, row, column, 1920.0, 1080.0),
+            "settled, the outline's key is the drawn key"
+        );
+        assert!(radius > 0.0);
+
+        // Rising, it is drawn lower with the board — and so is the outline.
+        let (rising, _) = keyboard_key_frame(shape, row, column, 1920.0, 1080.0, 0.5);
+        assert!(rising[1] > at[1], "the key does not rise with the board");
+        let (below, _) = keyboard_key_frame(shape, row, column, 1920.0, 1080.0, 0.0);
+        assert!(below[1] > rising[1], "the board is not under the display");
+    }
+
+    /// And the same for a panel: the chip its cursor is on, at the radius that
+    /// chip is drawn at.
+    #[test]
+    fn a_panel_offers_its_selected_answer_to_the_outline() {
+        use crate::menu::{Command, Entry as Row};
+        let mut dialog = Dialog::default();
+        assert!(dialog.ask(
+            [0.0; 4],
+            None,
+            vec![Line::Note("Uninstall Example?".into())],
+            vec![
+                Row::new(Command::Dismiss, "No"),
+                Row::new(Command::ConfirmUninstall, "Yes").grave(),
+            ],
+            0,
+        ));
+        let selected = dialog.buttons.selected();
+        let (at, radius) =
+            dialog_button_frame(1920.0, 1080.0, &dialog, selected).expect("a selected answer");
+        assert_eq!(
+            Some(at),
+            dialog_button_rect(1920.0, 1080.0, &dialog, selected)
+        );
+        assert!(
+            (radius - at[3] * 0.5).abs() < 1e-6,
+            "an answer is a capsule"
         );
     }
 

@@ -1651,6 +1651,8 @@ fn main() -> anyhow::Result<()> {
         applied_overview_selection: None,
         applied_overview_focus: None,
         guide: Guide::default(),
+        outline: menu::Glide::default(),
+        outline_away: false,
         switching: false,
         context_menu: menu::Menu::default(),
         friends: friends::Friends::default(),
@@ -4749,6 +4751,15 @@ struct Shell {
     /// And which half of the overview it was last told has the focus.
     applied_overview_focus: Option<lxb_protocol::overview::Focus>,
     guide: Guide,
+    /// The white outline's own flight, for the two things that call it off the
+    /// start screen — a keyboard key, and a panel's answer — and for its way
+    /// back. The start screen's own moves are already carried by the guide's
+    /// highlight and the ball; this is only ever away and back. See the
+    /// outline in `Shell::draw`.
+    outline: menu::Glide,
+    /// Whether the outline was called away on the last frame, so that the
+    /// frame it is called away on is told from the frames it spends there.
+    outline_away: bool,
     /// Whether the deck is being walked with a modifier held down, which is
     /// what makes the modifier coming up a choice rather than a key going by.
     ///
@@ -7100,6 +7111,9 @@ impl Shell {
         // whatever pace the display is.
         let moving_here = show_menu
             && (self.guide.highlight_is_moving()
+                // The white outline's own flight off the start screen and
+                // back, which nothing else in this list is about.
+                || self.outline.is_moving()
                 || cards_moving
                 // The column sliding in. Over an application nothing else
                 // moves while it does: the start screen is in its card already.
@@ -7927,7 +7941,70 @@ impl Shell {
                         )),
                         (one, other) => one.or(other),
                     };
-                    if let Some((at, radius)) = shown {
+                    // And then the three things that call the outline *off* the
+                    // start screen: the key the keyboard will send, the choice
+                    // the power dialog is on, and the answer a panel's cursor
+                    // is on. The keyboard first, because where more than one is
+                    // up it is the inner one — a panel raised it for its field,
+                    // and the key under the cursor is what a press is about to
+                    // type. Each is asked on the terms the drawing asks it, so
+                    // the outline never flies to a key that is not on this
+                    // screen or not there to be looked at. It goes on its own
+                    // spring — seeded from where it stands, so it shrinks from
+                    // the start screen rather than appearing on the key — and
+                    // comes back the same way once whatever called it is gone.
+                    let away = if board_here && keyboard_visible && self.osk.is_on_screen() {
+                        let (row, column) = self.osk.board.selected();
+                        Some(ui::keyboard_key_frame(
+                            self.osk.board.shape,
+                            row,
+                            column,
+                            width as f32,
+                            h,
+                            board_arrived,
+                        ))
+                    } else if self.guide.power_open() {
+                        let at = ui::power_dialog_row_rect(
+                            width as f32,
+                            h,
+                            self.guide.power_items().len(),
+                            self.guide.power_index(),
+                        );
+                        Some((at, at[3] * 0.5))
+                    } else if self.dialog.is_open() {
+                        ui::dialog_button_frame(
+                            width as f32,
+                            h,
+                            &self.dialog,
+                            self.dialog.buttons.selected(),
+                        )
+                    } else {
+                        None
+                    };
+                    let drawn = match (shown, away) {
+                        (resting, Some((target, radius))) => {
+                            if !self.outline_away {
+                                self.outline = menu::Glide::default();
+                                self.outline
+                                    .towards(resting.map_or(target, |(at, _)| at), 0.0);
+                                self.outline_away = true;
+                            }
+                            Some((self.outline.towards(target, dt), radius))
+                        }
+                        (Some((resting, radius)), None) => {
+                            if self.outline_away {
+                                let at = self.outline.towards(resting, dt);
+                                if !self.outline.is_moving() {
+                                    self.outline_away = false;
+                                }
+                                Some((at, radius))
+                            } else {
+                                Some((resting, radius))
+                            }
+                        }
+                        (None, None) => None,
+                    };
+                    if let Some((at, radius)) = drawn {
                         scene.quads.push(ui::selection_frame(
                                 at,
                                 radius,
