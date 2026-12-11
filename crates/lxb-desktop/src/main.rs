@@ -7264,7 +7264,26 @@ impl Shell {
             // Entering stretches the same way, so the hand-over to the column
             // is the exact reverse of the leave.
             let entering_menu = menu_here && self.guide.is_menu() && panel.home_linear < 1.0;
-            let step = dt / if leaving_menu || entering_menu { HOME_FLIGHT * 1.33 } else { HOME_FLIGHT };
+            // A hand-over with the outline already standing on the start
+            // screen's own card — leaving from it, or arriving on it — is a
+            // touch quicker than the rest: the window is where the ring already
+            // is, so there is no journey for the slower one to pay for. The
+            // guide's own leave is shortened by the same share, which is what
+            // keeps the ring and the window in step. See
+            // [`guide::START_CARD_LEAVE_SHARE`].
+            let from_the_start_card =
+                (leaving_menu || entering_menu) && self.guide.on_the_start_card();
+            let step = dt / if leaving_menu || entering_menu {
+                HOME_FLIGHT
+                    * 1.33
+                    * if from_the_start_card {
+                        guide::START_CARD_LEAVE_SHARE
+                    } else {
+                        1.0
+                    }
+            } else {
+                HOME_FLIGHT
+            };
             // The main window grows back while the column is still leaving.
             // The moment the menu is put away the outline starts landing on
             // that window — see [`Guide::aiming`] — and the window begins
@@ -48223,6 +48242,25 @@ fn startup_arrival_can_advance(icons_ready: bool, has_frame: bool) -> bool {
 fn smoothstep(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
+}
+
+/// The ramp the start screen's own size runs on: its card growing out to fill
+/// the display, and shrinking back into it.
+///
+/// Quadratic rather than the cubic [`smoothstep`] everything else here uses,
+/// and only a little softer at the ends: this is one picture changing size in
+/// place rather than a thing arriving from somewhere, so a long slow start
+/// reads as a wait before anything happens. In and out by the same amount, so
+/// that the shrink is the grow run backwards — see [`Guide::on_the_start_card`]
+/// for the one journey that is quicker still.
+fn sized(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    if t < 0.5 {
+        2.0 * t * t
+    } else {
+        let back = 1.0 - t;
+        1.0 - 2.0 * back * back
+    }
 }
 
 /// A rectangle on its way somewhere, and how fast each of its edges is going.
