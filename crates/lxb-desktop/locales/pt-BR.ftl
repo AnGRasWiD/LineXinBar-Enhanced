@@ -2323,6 +2323,22 @@ steam-parental-pin-rejected = O Steam rejeitou o PIN. Digite-o novamente.
 steam-parental-pin-submit = Desbloquear e instalar
 steam-parental-pin-label = PIN
 
+steam-parental-pin-needs-four = Digite primeiro os quatro dígitos.
+steam-parental-pin-remember-home = Lembrar na minha pasta pessoal
+steam-parental-pin-remember-system = Lembrar para todo o computador
+steam-parental-pin-remember-title = Lembrar deste PIN?
+steam-parental-pin-remember-plain = O PIN será salvo em texto simples; quem puder abrir o arquivo poderá lê-lo.
+steam-parental-pin-remember-home-note = Ele vai para a sua pasta pessoal, na pasta de configurações do shell. Nada precisa ser autorizado e nada será perguntado ao usá-lo.
+steam-parental-pin-remember-system-note = Ele vai para /etc, legível apenas pela administração. Lê-lo pedirá a senha de administrador uma vez por sessão.
+steam-parental-pin-remember-wait = Você poderá confirmar em { $seconds } s.
+steam-parental-pin-remember-waiting = Aguardando autorização…
+steam-parental-pin-remember-confirm = Lembrar do PIN
+steam-parental-pin-remember-failed = Não foi possível salvar o PIN.
+steam-parental-pin-remembered-home = O PIN parental está lembrado na pasta pessoal.
+steam-parental-pin-remembered-system = O PIN parental está lembrado no computador, legível apenas pela administração.
+steam-parental-pin-no-home = Não há pasta pessoal para salvá-lo.
+steam-parental-pin-no-thread = Não foi possível iniciar o salvamento.
+
 windows-remove-runtime-explanation = Remove os arquivos baixados do Proton e do ambiente de execução. Jogos e salvamentos são mantidos.
 windows-runtime-removed = Os arquivos baixados do Proton e do ambiente de execução foram removidos. Seus jogos e salvamentos continuam no disco.
 

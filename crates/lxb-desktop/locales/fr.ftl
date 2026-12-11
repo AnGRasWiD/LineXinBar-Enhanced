@@ -2323,6 +2323,22 @@ steam-parental-pin-rejected = Steam a refusé le code PIN. Saisissez-le à nouve
 steam-parental-pin-submit = Déverrouiller et installer
 steam-parental-pin-label = Code PIN
 
+steam-parental-pin-needs-four = Saisissez d'abord les quatre chiffres.
+steam-parental-pin-remember-home = Mémoriser dans mon dossier personnel
+steam-parental-pin-remember-system = Mémoriser pour toute la machine
+steam-parental-pin-remember-title = Mémoriser ce code PIN ?
+steam-parental-pin-remember-plain = Le code PIN sera enregistré en clair ; quiconque peut ouvrir le fichier peut le lire.
+steam-parental-pin-remember-home-note = Il ira dans votre dossier personnel, dans le dossier de configuration du shell. Aucune autorisation n'est requise, et rien ne sera demandé lors de son utilisation.
+steam-parental-pin-remember-system-note = Il ira dans /etc, lisible uniquement par l'administrateur. Le relire demandera le mot de passe administrateur une fois par session.
+steam-parental-pin-remember-wait = Vous pourrez confirmer dans { $seconds } s.
+steam-parental-pin-remember-waiting = En attente d'autorisation…
+steam-parental-pin-remember-confirm = Mémoriser le code PIN
+steam-parental-pin-remember-failed = Le code PIN n'a pas pu être enregistré.
+steam-parental-pin-remembered-home = Le code PIN parental est mémorisé dans le dossier personnel.
+steam-parental-pin-remembered-system = Le code PIN parental est mémorisé sur la machine, lisible uniquement par l'administrateur.
+steam-parental-pin-no-home = Il n'y a pas de dossier personnel où l'enregistrer.
+steam-parental-pin-no-thread = L'enregistrement n'a pas pu démarrer.
+
 windows-remove-runtime-explanation = Supprime les fichiers Proton et d’exécution téléchargés. Les jeux et sauvegardes sont conservés.
 windows-runtime-removed = Les fichiers Proton et d’exécution téléchargés ont été supprimés. Vos jeux et sauvegardes sont toujours sur le disque.
 

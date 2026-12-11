@@ -2323,6 +2323,22 @@ steam-parental-pin-rejected = Steam hat die PIN abgelehnt. Gib sie erneut ein.
 steam-parental-pin-submit = Entsperren und installieren
 steam-parental-pin-label = PIN
 
+steam-parental-pin-needs-four = Gib zuerst alle vier Ziffern ein.
+steam-parental-pin-remember-home = Im eigenen Benutzerordner merken
+steam-parental-pin-remember-system = Für diesen Rechner merken
+steam-parental-pin-remember-title = Diese PIN merken?
+steam-parental-pin-remember-plain = Die PIN wird im Klartext gespeichert; wer die Datei öffnen kann, kann sie lesen.
+steam-parental-pin-remember-home-note = Sie landet im Benutzerordner, im Einstellungsordner der Shell. Nichts muss autorisiert werden, und bei der Verwendung wird nichts gefragt.
+steam-parental-pin-remember-system-note = Sie landet in /etc und ist nur für die Administration lesbar. Zum Auslesen wird einmal pro Anmeldung das Administrationspasswort verlangt.
+steam-parental-pin-remember-wait = Bestätigen ist in { $seconds } s möglich.
+steam-parental-pin-remember-waiting = Warte auf Autorisierung…
+steam-parental-pin-remember-confirm = PIN merken
+steam-parental-pin-remember-failed = Die PIN konnte nicht gespeichert werden.
+steam-parental-pin-remembered-home = Die Kindersicherungs-PIN ist im Benutzerordner gemerkt.
+steam-parental-pin-remembered-system = Die Kindersicherungs-PIN ist auf dem Rechner gemerkt und nur für die Administration lesbar.
+steam-parental-pin-no-home = Es gibt keinen Benutzerordner zum Speichern.
+steam-parental-pin-no-thread = Das Speichern konnte nicht gestartet werden.
+
 windows-remove-runtime-explanation = Entfernt heruntergeladene Proton- und Laufzeitdateien. Spiele und Spielstände bleiben erhalten.
 windows-runtime-removed = Die heruntergeladenen Proton- und Laufzeitdateien wurden entfernt. Spiele und Spielstände sind weiterhin auf der Festplatte.
 

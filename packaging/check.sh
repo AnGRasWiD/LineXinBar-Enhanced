@@ -287,6 +287,33 @@ grep -q 'pub const SLEEP_FLAG: &str = "--sleep-now";' \
     "$PROJECT_ROOT/crates/lxb-desktop/src/machine_power.rs" \
     || package_die "the shell no longer names --sleep-now as its privileged flag"
 
+# And the remembered Steam parental PIN's, which is the same shape as the
+# language one: writing it to /etc, reading it back and forgetting it are all
+# this one action, and none of them may happen without an administrator.
+package_note "checking the Steam parental PIN polkit action is staged and bound"
+policy="$work/desktop/usr/share/polkit-1/actions/org.linexinbar.steam.policy"
+[[ -f "$policy" ]] \
+    || package_die "the desktop component does not stage the Steam polkit action"
+grep -q 'id="org.linexinbar.steam.parental-pin"' "$policy" \
+    || package_die "the Steam policy does not declare org.linexinbar.steam.parental-pin"
+grep -q '<annotate key="org.freedesktop.policykit.exec.path">/usr/bin/lxb-desktop</annotate>' "$policy" \
+    || package_die "the Steam policy is not bound to the installed shell path"
+grep -q '<annotate key="org.freedesktop.policykit.exec.argv1">--steam-parental-pin</annotate>' "$policy" \
+    || package_die "the Steam policy is not bound to the --steam-parental-pin argument"
+grep -q '@HELPER@' "$policy" \
+    && package_die "the Steam policy still carries its @HELPER@ placeholder"
+grep -q 'auth_admin_keep' "$policy" \
+    && package_die "the Steam policy caches its authorization with auth_admin_keep"
+grep -q '<allow_active>auth_admin</allow_active>' "$policy" \
+    || package_die "the Steam policy does not require administrator authentication"
+if command -v xmllint >/dev/null 2>&1; then
+    xmllint --noout "$policy" \
+        || package_die "the Steam policy is not well-formed XML"
+fi
+grep -q 'pub const APPLY_FLAG: &str = "--steam-parental-pin";' \
+    "$PROJECT_ROOT/crates/lxb-desktop/src/parental_pin.rs" \
+    || package_die "the shell no longer names --steam-parental-pin as its privileged flag"
+
 package_note "checking the ${#components[@]} components partition the payload"
 # The compositor is a package of its own so a display manager can depend on a
 # Wayland session without pulling in this project's shell, and the RetroArch

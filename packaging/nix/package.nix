@@ -231,6 +231,10 @@ rustPlatform.buildRustPackage {
       "$out/share/polkit-1/actions/org.linexinbar.power.policy"
     substituteInPlace "$out/share/polkit-1/actions/org.linexinbar.power.policy" \
       --replace-fail '@HELPER@' "$out/bin/lxb-desktop"
+    install -Dm0644 packaging/files/org.linexinbar.steam.policy.in \
+      "$out/share/polkit-1/actions/org.linexinbar.steam.policy"
+    substituteInPlace "$out/share/polkit-1/actions/org.linexinbar.steam.policy" \
+      --replace-fail '@HELPER@' "$out/bin/lxb-desktop"
     install -Dm0644 docs/updates.md "$out/share/doc/$pname/updates.md"
 
     # The RetroArch integration's marks. Its binary is installed by

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>LineXinBar</vendor>
+  <action id="org.linexinbar.steam.parental-pin">
+    <description>Remember the Steam parental control PIN</description>
+    <description xml:lang="fr">Mémoriser le code PIN du contrôle parental Steam</description>
+    <description xml:lang="es">Recordar el PIN del control parental de Steam</description>
+    <description xml:lang="pl">Zapamiętanie PIN-u kontroli rodzicielskiej Steam</description>
+    <description xml:lang="de">Die PIN der Steam-Kindersicherung merken</description>
+    <description xml:lang="hi">Steam का अभिभावकीय नियंत्रण पिन याद रखें</description>
+    <description xml:lang="pt_BR">Lembrar o PIN do controle parental do Steam</description>
+    <description xml:lang="ru">Запомнить ПИН-код родительского контроля Steam</description>
+    <description xml:lang="zh_CN">记住 Steam 家长控制 PIN 码</description>
+    <message>Authentication is required to remember the Steam parental control PIN on this machine.</message>
+    <message xml:lang="fr">Une authentification est nécessaire pour mémoriser le code PIN du contrôle parental Steam sur cette machine.</message>
+    <message xml:lang="es">Hace falta autenticarse para recordar el PIN del control parental de Steam en este equipo.</message>
+    <message xml:lang="pl">Zapamiętanie PIN-u kontroli rodzicielskiej Steam na tym komputerze wymaga uwierzytelnienia.</message>
+    <message xml:lang="de">Um die PIN der Steam-Kindersicherung auf diesem Rechner zu merken, ist eine Authentifizierung erforderlich.</message>
+    <message xml:lang="hi">इस कंप्यूटर पर Steam का अभिभावकीय नियंत्रण पिन याद रखने के लिए प्रमाणीकरण आवश्यक है।</message>
+    <message xml:lang="pt_BR">É necessária autenticação para lembrar o PIN do controle parental do Steam neste computador.</message>
+    <message xml:lang="ru">Для сохранения ПИН-кода родительского контроля Steam на этом компьютере требуется аутентификация.</message>
+    <message xml:lang="zh_CN">在这台电脑上记住 Steam 家长控制 PIN 码需要进行身份验证。</message>
+    <icon_name>dialog-password</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">@HELPER@</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">--steam-parental-pin</annotate>
+  </action>
+</policyconfig>

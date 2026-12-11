@@ -67,6 +67,7 @@ mod notify;
 mod pad_guard;
 mod pads;
 mod paper;
+mod parental_pin;
 mod picker;
 mod playing;
 mod pointer;
@@ -943,6 +944,16 @@ struct Cli {
     #[arg(long = "sleep-now", hide = true, value_name = "HOW")]
     sleep_now: Option<String>,
 
+    /// Write, read or forget the remembered Steam parental-control PIN on the
+    /// machine, and exit — `store` (with the PIN on standard input), `show`
+    /// or `forget`.
+    ///
+    /// The privileged half of remembering the PIN, started by polkit and by
+    /// nothing else, on the terms `--apply-language` is. See
+    /// [`parental_pin::as_root`].
+    #[arg(long = "steam-parental-pin", hide = true, value_name = "ACTION")]
+    steam_parental_pin: Option<String>,
+
     /// Perform actions at fixed times after start-up, as a comma-separated
     /// list of `seconds:action` (`--debug-actions 2:guide,3:right,4:launch`).
     /// Actions are `guide`, `keyboard`, `back`, `launch`, `submit`, `up`,
@@ -1309,6 +1320,13 @@ fn main() -> anyhow::Result<()> {
     }
     if let Some(how) = cli.sleep_now.as_deref() {
         return machine_power::sleep_now_as_root(how);
+    }
+
+    // And this one: the machine's copy of a remembered parental PIN, by a
+    // process polkit started as root for that and nothing else. Before
+    // everything below for the reason above.
+    if let Some(action) = cli.steam_parental_pin.as_deref() {
+        return parental_pin::as_root(action);
     }
 
     // Nor this one: an archive, unpacked where it stands, and out. Before
@@ -1744,6 +1762,10 @@ fn main() -> anyhow::Result<()> {
         steam_parental_pin: None,
         steam_parental_pending: VecDeque::new(),
         steam_parental_retry: None,
+        parental_pin: parental_pin::Remembered::looked_for(),
+        parental_pin_warning: None,
+        parental_pin_asking: None,
+        parental_pin_was_remembered: false,
         download_on_the_card: None,
         launch_question: None,
         launch_questions_waiting: VecDeque::new(),
@@ -2270,6 +2292,11 @@ fn main() -> anyhow::Result<()> {
         // shape again: nothing announces it, and it is decided against a flag
         // this session already keeps.
         shell.sync_steam_setup_windows();
+        // And whether a remembered parental PIN is on its way into the machine
+        // or out of it, and how much of the warning panel's wait is left. Same
+        // shape again: nothing announces a `pkexec` that has finished, and a
+        // countdown moves on its own clock.
+        shell.sync_parental_pin(now);
         shell.sync_launch_questions();
         // And whether the game somebody was playing has ended, which is the
         // same shape again and moves on its own clock for the same reason as
@@ -5354,6 +5381,23 @@ struct Shell {
     steam_parental_pin: Option<(u32, secret::Secret)>,
     steam_parental_pending: VecDeque<u32>,
     steam_parental_retry: Option<u32>,
+    /// The parental PIN somebody asked to remember, where it is kept, and
+    /// whatever a `pkexec` is doing about it. See [`parental_pin`].
+    parental_pin: parental_pin::Remembered,
+    /// The panel that warns about plain text before a PIN is written down,
+    /// while its confirm is still being held back.
+    parental_pin_warning: Option<parental_pin::Warning>,
+    /// The install waiting on the machine's remembered PIN, whose read is in
+    /// its polkit panel right now.
+    parental_pin_asking: Option<u32>,
+    /// Whether the attempt Steam has just answered with a refusal was made
+    /// with the remembered PIN rather than one somebody typed.
+    ///
+    /// The two endings look the same from the outside — a rejected PIN is a
+    /// rejected PIN — and the answer decides whether the *file* is at fault:
+    /// a remembered PIN Steam turns down must not be tried again and again,
+    /// while a mistyped one says nothing about what is saved.
+    parental_pin_was_remembered: bool,
     /// Which game the download card in the corner of the guide is about, as of
     /// the last pass — so that its *going* can be noticed.
     ///
@@ -20771,6 +20815,17 @@ impl Shell {
                 self.steam_hand_over(app_id, lxb_steam::Doing::Install)
             }
             menu::Command::SteamParentalPinSubmit => self.submit_steam_parental_pin(),
+            menu::Command::SteamParentalPinRememberHome => {
+                self.ask_to_remember_the_parental_pin(parental_pin::Where::Config)
+            }
+            menu::Command::SteamParentalPinRememberSystem => {
+                self.ask_to_remember_the_parental_pin(parental_pin::Where::System)
+            }
+            menu::Command::SteamParentalPinRememberConfirm => self.remember_the_parental_pin(),
+            menu::Command::SteamParentalPinBack => {
+                self.parental_pin_warning = None;
+                self.show_steam_parental_pin(false);
+            }
             menu::Command::SteamAcceptAgreement(app_id) => self.accept_the_agreement(app_id),
             menu::Command::SteamInstallInto { app_id, library } => {
                 self.install_into(app_id, library)
@@ -22329,6 +22384,9 @@ impl Shell {
             self.steam_parental_pending.clear();
             self.steam_parental_retry = None;
         }
+        // And the warning that stands between the field and the file, which
+        // belongs to that field and goes when it does.
+        self.parental_pin_warning = None;
         self.updates.hide();
         self.app_facts = None;
         self.removal_plan = None;
@@ -23205,20 +23263,49 @@ impl Shell {
     /// — asked on the shell's own panel once Steam has said how big it is. See
     /// [`Shell::offer_the_libraries`].
     fn show_steam_parental_pin(&mut self, rejected: bool) {
-        let lines = vec![
+        self.show_the_parental_pin_panel(rejected, None);
+    }
+
+    /// Build the panel that asks for the PIN: the field, the way on, and the
+    /// two ways to have it remembered — in the account's own config directory,
+    /// or on the machine where only an administrator can read it back.
+    ///
+    /// `note` is a word under the field for a press that needs one, which is
+    /// what remembering without four digits typed is.
+    fn show_the_parental_pin_panel(&mut self, rejected: bool, note: Option<&str>) {
+        let entered = self
+            .steam_parental_pin
+            .as_ref()
+            .map(|(_, pin)| pin.typed())
+            .unwrap_or(0);
+        let mut lines = vec![
             dialog::Line::Heading(crate::i18n::text("steam-parental-pin-title").into()),
             dialog::Line::Note(if rejected {
                 crate::i18n::text("steam-parental-pin-rejected").into()
             } else {
                 crate::i18n::text("steam-parental-pin-prompt").into()
             }),
-            dialog::Line::field(crate::i18n::text("steam-parental-pin-label"), "––––"),
-            dialog::Line::Rule,
+            dialog::Line::field(
+                crate::i18n::text("steam-parental-pin-label"),
+                format!("{}{}", "•".repeat(entered), "–".repeat(4 - entered)),
+            ),
         ];
+        if let Some(note) = note {
+            lines.push(dialog::Line::Note(note.to_string()));
+        }
+        lines.push(dialog::Line::Rule);
         let rows = vec![
             menu::Entry::new(
                 menu::Command::SteamParentalPinSubmit,
                 crate::i18n::text("steam-parental-pin-submit"),
+            ),
+            menu::Entry::new(
+                menu::Command::SteamParentalPinRememberHome,
+                crate::i18n::text("steam-parental-pin-remember-home"),
+            ),
+            menu::Entry::new(
+                menu::Command::SteamParentalPinRememberSystem,
+                crate::i18n::text("steam-parental-pin-remember-system"),
             ),
             menu::Entry::new(menu::Command::Dismiss, crate::i18n::text("shell-cancel")),
         ];
@@ -23230,6 +23317,222 @@ impl Shell {
         self.osk.open_digits();
         self.sync_surface_state();
         self.needs_redraw = true;
+    }
+
+    /// Ask to remember the PIN that is in the field, in one of the two places
+    /// it can be kept.
+    ///
+    /// Four digits first, and the panel says so where there are not: a PIN
+    /// Steam will turn down is not worth writing down, and a remembered one is
+    /// only ever handed over without anybody reading it again.
+    fn ask_to_remember_the_parental_pin(&mut self, where_: parental_pin::Where) {
+        let Some((_, pin)) = self.steam_parental_pin.as_ref() else {
+            return;
+        };
+        if pin.typed() != 4 {
+            self.show_the_parental_pin_panel(
+                false,
+                Some(crate::i18n::text("steam-parental-pin-needs-four")),
+            );
+            return;
+        }
+        self.parental_pin_warning = Some(parental_pin::Warning::raised(where_, Instant::now()));
+        // The field is behind the warning now, and a keypad still up over it
+        // would be a keypad typing into a panel that is no longer showing
+        // what is typed. It comes back with the field on the way out of the
+        // warning.
+        if self.osk.close() {
+            self.sync_surface_state();
+        }
+        self.raise_the_parental_pin_warning();
+    }
+
+    /// Raise the panel that warns about plain text and holds its confirm back
+    /// for ten seconds.
+    fn raise_the_parental_pin_warning(&mut self) {
+        let now = Instant::now();
+        let lines = self.parental_pin_warning_lines(now);
+        let rows = self.parental_pin_warning_rows(now);
+        let from = self.dialog_origin();
+        self.dialog
+            .ask(from, Some(icons::STEAM.to_string()), lines, rows, 1);
+        self.needs_redraw = true;
+    }
+
+    /// What the warning panel says, as of `now`: what is about to be written
+    /// down, where, and how much longer the confirm is held.
+    fn parental_pin_warning_lines(&self, now: Instant) -> Vec<dialog::Line> {
+        let Some(warning) = self.parental_pin_warning.as_ref() else {
+            return Vec::new();
+        };
+        let mut lines = vec![
+            dialog::Line::Heading(crate::i18n::text("steam-parental-pin-remember-title").into()),
+            dialog::Line::Note(crate::i18n::text("steam-parental-pin-remember-plain").into()),
+            dialog::Line::Note(match warning.where_ {
+                parental_pin::Where::Config => {
+                    crate::i18n::text("steam-parental-pin-remember-home-note").into()
+                }
+                parental_pin::Where::System => {
+                    crate::i18n::text("steam-parental-pin-remember-system-note").into()
+                }
+            }),
+        ];
+        if let Some(fault) = &warning.fault {
+            lines.push(dialog::Line::Note(fault.clone()));
+        } else if warning.waiting {
+            lines.push(dialog::Line::Note(
+                crate::i18n::text("steam-parental-pin-remember-waiting").into(),
+            ));
+        } else if !warning.over(now) {
+            lines.push(dialog::Line::Note(crate::message!(
+                "steam-parental-pin-remember-wait",
+                "seconds" => warning.shown
+            )));
+        }
+        lines.push(dialog::Line::Rule);
+        lines
+    }
+
+    /// What the warning panel offers, as of `now`: the confirm, held back
+    /// until the wait is over and while an authorization is being answered,
+    /// and the way back to the field.
+    fn parental_pin_warning_rows(&self, now: Instant) -> Vec<menu::Entry> {
+        let Some(warning) = self.parental_pin_warning.as_ref() else {
+            return Vec::new();
+        };
+        let confirm = menu::Entry::new(
+            menu::Command::SteamParentalPinRememberConfirm,
+            crate::i18n::text("steam-parental-pin-remember-confirm"),
+        );
+        let confirm = match warning.waiting || !warning.over(now) {
+            true => confirm.disabled(),
+            false => confirm,
+        };
+        vec![
+            confirm,
+            menu::Entry::new(
+                menu::Command::SteamParentalPinBack,
+                crate::i18n::text("shell-back"),
+            ),
+        ]
+    }
+
+    /// Rewrite the warning panel where it stands — the countdown's number, and
+    /// the confirm it is holding back.
+    ///
+    /// Not [`dialog::Dialog::ask`], which would start the panel's growth
+    /// again: the user is reading it.
+    fn redraw_the_parental_pin_warning(&mut self, now: Instant) {
+        let lines = self.parental_pin_warning_lines(now);
+        let rows = self.parental_pin_warning_rows(now);
+        self.dialog.say(lines);
+        self.dialog.refresh(rows);
+        self.needs_redraw = true;
+    }
+
+    /// Write the PIN down where the warning panel says, and go on with the
+    /// install it was asked from.
+    fn remember_the_parental_pin(&mut self) {
+        let Some(where_) = self
+            .parental_pin_warning
+            .as_ref()
+            .map(|warning| warning.where_)
+        else {
+            return;
+        };
+        let Some((_, pin)) = self.steam_parental_pin.as_ref() else {
+            return;
+        };
+        match self.parental_pin.remember(where_, pin) {
+            parental_pin::Started::Done => {
+                self.parental_pin_warning = None;
+                self.submit_steam_parental_pin();
+            }
+            parental_pin::Started::Asking => {
+                if let Some(warning) = self.parental_pin_warning.as_mut() {
+                    warning.waiting = true;
+                }
+                self.redraw_the_parental_pin_warning(Instant::now());
+            }
+            parental_pin::Started::Failed(why) => {
+                if let Some(warning) = self.parental_pin_warning.as_mut() {
+                    warning.fault = Some(why);
+                }
+                self.redraw_the_parental_pin_warning(Instant::now());
+            }
+        }
+    }
+
+    /// The warning panel's countdown, and whatever a `pkexec` has answered.
+    fn sync_parental_pin(&mut self, now: Instant) {
+        // The countdown first: it is what the panel is showing, and it is
+        // rewritten only when the whole-second number has moved — the loop
+        // wakes often enough that every pass would be forty redraws a second
+        // for a number that changes ten times.
+        let mut ticked = false;
+        if let Some(warning) = self.parental_pin_warning.as_mut() {
+            if !warning.waiting {
+                let left = warning.left(now);
+                if left != warning.shown {
+                    warning.set_shown(left);
+                    ticked = true;
+                }
+            }
+        }
+        if ticked {
+            self.redraw_the_parental_pin_warning(now);
+        }
+        // Then whatever a thread has answered.
+        let Some(answer) = self.parental_pin.poll() else {
+            return;
+        };
+        match answer {
+            parental_pin::Answer::Read(true) => {
+                if let Some(app_id) = self.parental_pin_asking.take() {
+                    self.install_with_the_remembered_pin(app_id);
+                }
+            }
+            // Nothing could be read back — no authorization, or no file after
+            // all — so the question is asked the ordinary way.
+            parental_pin::Answer::Read(false) => {
+                let Some(app_id) = self.parental_pin_asking.take() else {
+                    return;
+                };
+                self.steam_parental_pin = Some((app_id, secret::Secret::default()));
+                self.show_steam_parental_pin(false);
+            }
+            parental_pin::Answer::Stored(true) => {
+                self.parental_pin_warning = None;
+                self.submit_steam_parental_pin();
+            }
+            parental_pin::Answer::Stored(false) => {
+                if let Some(warning) = self.parental_pin_warning.as_mut() {
+                    warning.waiting = false;
+                    warning.fault =
+                        Some(crate::i18n::text("steam-parental-pin-remember-failed").into());
+                }
+                self.redraw_the_parental_pin_warning(now);
+            }
+        }
+    }
+
+    /// Hand the remembered PIN to Steam for one game.
+    ///
+    /// The same press [`Shell::submit_steam_parental_pin`] makes, without a
+    /// panel in front of it: what the person said when they saved it is that
+    /// this is what they want to happen.
+    fn install_with_the_remembered_pin(&mut self, app_id: u32) {
+        let Some(pin) = self.parental_pin.cached() else {
+            return;
+        };
+        let mut password = lxb_steam::Password::default();
+        if pin.hand_to(&mut password).is_err() {
+            return;
+        }
+        tracing::info!(app_id, "unlocking the parental control with the remembered PIN");
+        self.parental_pin_was_remembered = true;
+        self.steam_parental_retry = Some(app_id);
+        self.steam.install_with_parental_pin(app_id, password);
     }
 
     fn type_into_steam_parental_pin(&mut self, stroke: keyboard::Stroke) -> bool {
@@ -23283,6 +23586,7 @@ impl Shell {
         self.sync_surface_state();
         self.needs_redraw = true;
         if written {
+            self.parental_pin_was_remembered = false;
             self.steam_parental_retry = Some(app_id);
             self.steam.install_with_parental_pin(app_id, pin);
         }
@@ -32054,8 +32358,35 @@ impl Shell {
                     self.steam_parental_retry = None;
                 }
                 if self.steam_parental_pin.is_none() && self.steam_parental_retry.is_none() {
-                    self.steam_parental_pin = Some((app_id, secret::Secret::default()));
-                    self.show_steam_parental_pin(what == lxb_steam::webui::PARENTAL_PIN_REJECTED);
+                    let rejected = what == lxb_steam::webui::PARENTAL_PIN_REJECTED;
+                    if rejected && self.parental_pin_was_remembered {
+                        // The saved PIN is the wrong one: keep it from being
+                        // tried again this session, and ask. What is on the
+                        // disk stays until somebody saves a new one over it.
+                        self.parental_pin.refused();
+                    }
+                    // What is remembered is tried before anything is asked:
+                    // that is the whole of what remembering it is for. A
+                    // refusal is not tried again — the panel comes straight
+                    // up, with Steam's own words about the last one.
+                    let recalled = match rejected {
+                        true => parental_pin::Recall::Nothing,
+                        false => self.parental_pin.recall(),
+                    };
+                    match recalled {
+                        parental_pin::Recall::Now => {
+                            self.install_with_the_remembered_pin(app_id)
+                        }
+                        // The machine's copy is being fetched, with an
+                        // administrator's password being asked for. The
+                        // install goes on when [`Shell::sync_parental_pin`]
+                        // has the answer.
+                        parental_pin::Recall::Asking => self.parental_pin_asking = Some(app_id),
+                        parental_pin::Recall::Nothing => {
+                            self.steam_parental_pin = Some((app_id, secret::Secret::default()));
+                            self.show_steam_parental_pin(rejected);
+                        }
+                    }
                 }
                 return;
             }
@@ -32956,12 +33287,18 @@ impl Shell {
             self.steam.has_client(),
             settings::show_game_account_names(),
         );
-        let information = launcher_information_rows(
+        let mut information = launcher_information_rows(
             "Steam",
             installed_versions(self.steam.installed_where()),
             signed_in,
             self.steam.saved_sign_ins(),
         );
+        // And whether the parental PIN is remembered, which is a fact about
+        // Steam on this machine and belongs in the same band as the account
+        // and the versions.
+        if let Some(sentence) = self.parental_pin.sentence() {
+            information.push(menu::Entry::new(menu::Command::Dismiss, sentence).reading());
+        }
         let mut rows = steam_service_menu_rows(
             service.account.is_some(),
             self.steam_column().is_some(),

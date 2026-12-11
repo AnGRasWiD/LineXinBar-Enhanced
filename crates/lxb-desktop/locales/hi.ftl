@@ -2319,6 +2319,22 @@ steam-parental-pin-rejected = Steam ने पिन स्वीकार न�
 steam-parental-pin-submit = अनलॉक करें और इंस्टॉल करें
 steam-parental-pin-label = पिन
 
+steam-parental-pin-needs-four = पहले चारों अंक डालें।
+steam-parental-pin-remember-home = अपने होम फ़ोल्डर में याद रखें
+steam-parental-pin-remember-system = इस पूरे कंप्यूटर के लिए याद रखें
+steam-parental-pin-remember-title = यह पिन याद रखें?
+steam-parental-pin-remember-plain = पिन सादे टेक्स्ट में सहेजा जाएगा; जो भी फ़ाइल खोल सकता है, वह उसे पढ़ सकता है।
+steam-parental-pin-remember-home-note = यह आपके होम फ़ोल्डर में, शेल की सेटिंग्स वाली जगह पर रखा जाएगा। किसी अनुमति की ज़रूरत नहीं, और इस्तेमाल करते समय कुछ नहीं पूछा जाएगा।
+steam-parental-pin-remember-system-note = यह /etc में जाएगा और केवल प्रशासक ही पढ़ सकेगा। इसे पढ़ने पर हर साइन-इन में एक बार प्रशासक का पासवर्ड माँगा जाएगा।
+steam-parental-pin-remember-wait = { $seconds } सेकंड में पुष्टि कर सकते हैं।
+steam-parental-pin-remember-waiting = अनुमति की प्रतीक्षा…
+steam-parental-pin-remember-confirm = पिन याद रखें
+steam-parental-pin-remember-failed = पिन सहेजा नहीं जा सका।
+steam-parental-pin-remembered-home = अभिभावकीय पिन होम फ़ोल्डर में याद रखा गया है।
+steam-parental-pin-remembered-system = अभिभावकीय पिन कंप्यूटर पर याद रखा गया है और केवल प्रशासक ही पढ़ सकता है।
+steam-parental-pin-no-home = इसे सहेजने के लिए होम फ़ोल्डर नहीं है।
+steam-parental-pin-no-thread = सहेजना शुरू नहीं हो सका।
+
 windows-remove-runtime-explanation = डाउनलोड की गई Proton और रनटाइम फ़ाइलें हटेंगी। गेम और सेव सुरक्षित रहेंगे।
 windows-runtime-removed = डाउनलोड की गई Proton और रनटाइम फ़ाइलें हटा दी गई हैं। आपके गेम और सेव अभी भी डिस्क पर हैं।
 

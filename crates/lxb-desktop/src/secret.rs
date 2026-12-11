@@ -82,6 +82,21 @@ impl Secret {
         self.bytes.is_empty()
     }
 
+    /// A second copy of it, for the one caller that has to keep one: the
+    /// remembered parental PIN is held for the session and handed to Steam
+    /// more than once, and the field it was typed into is gone by the second
+    /// install.
+    ///
+    /// Two allocations rather than one, which is the price of a type whose
+    /// whole care is that its bytes never move — and they are both overwritten
+    /// when their owners are dropped.
+    pub fn copy(&self) -> Secret {
+        Secret {
+            bytes: self.bytes.clone(),
+            typed: self.typed,
+        }
+    }
+
     /// Write it down `sink` as one line, and say whether that worked.
     ///
     /// The way out for the two that hand a password to a *program*: both write

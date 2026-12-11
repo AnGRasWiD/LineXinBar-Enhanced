@@ -2141,6 +2141,22 @@ steam-parental-pin-rejected = Steam 拒绝了该 PIN 码，请重新输入。
 steam-parental-pin-submit = 解锁并安装
 steam-parental-pin-label = PIN 码
 
+steam-parental-pin-needs-four = 请先输入全部四位数字。
+steam-parental-pin-remember-home = 保存在我的主目录中
+steam-parental-pin-remember-system = 保存在整台电脑上
+steam-parental-pin-remember-title = 要记住这个 PIN 码吗？
+steam-parental-pin-remember-plain = PIN 码将以明文保存，任何能打开该文件的人都能读到它。
+steam-parental-pin-remember-home-note = 它会保存在你的主目录中，即外壳自己的设置文件夹里。无需任何授权，使用时也不会再询问。
+steam-parental-pin-remember-system-note = 它会保存在 /etc 中，只有管理员可读。读取时每次登录只需输入一次管理员密码。
+steam-parental-pin-remember-wait = 还需 { $seconds } 秒才能确认。
+steam-parental-pin-remember-waiting = 正在等待授权…
+steam-parental-pin-remember-confirm = 记住 PIN 码
+steam-parental-pin-remember-failed = 无法保存 PIN 码。
+steam-parental-pin-remembered-home = 家长 PIN 码已记住在主目录中。
+steam-parental-pin-remembered-system = 家长 PIN 码已记住在这台电脑上，只有管理员可读。
+steam-parental-pin-no-home = 没有可保存它的主目录。
+steam-parental-pin-no-thread = 无法开始保存。
+
 windows-remove-runtime-explanation = 移除已下载的 Proton 和运行时文件。游戏和存档将保留。
 windows-runtime-removed = 已移除下载的 Proton 和运行时文件。游戏和存档仍保留在磁盘上。
 

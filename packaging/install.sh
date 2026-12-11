@@ -164,6 +164,15 @@ stage_desktop() {
     local power_policy="$install_root/share/polkit-1/actions/org.linexinbar.power.policy"
     install -Dm0644 "$PACKAGING_DIR/files/org.linexinbar.power.policy.in" "$power_policy"
     sed -i "s|@HELPER@|$prefix/bin/lxb-desktop|g" "$power_policy"
+
+    # And the sixth: the privileged half of remembering the Steam parental
+    # control PIN on the machine, where only root can read it back. Writing it
+    # and reading it again are both this one question — see
+    # crates/lxb-desktop/src/parental_pin.rs, and the flag the action is bound
+    # to.
+    local steam_policy="$install_root/share/polkit-1/actions/org.linexinbar.steam.policy"
+    install -Dm0644 "$PACKAGING_DIR/files/org.linexinbar.steam.policy.in" "$steam_policy"
+    sed -i "s|@HELPER@|$prefix/bin/lxb-desktop|g" "$steam_policy"
     install -Dm0644 "$PROJECT_ROOT/docs/updates.md" "$install_root/share/doc/lxb-desktop/updates.md"
 
     install -Dm0755 "$PACKAGING_DIR/files/lxb-session" "$install_root/bin/lxb-session"

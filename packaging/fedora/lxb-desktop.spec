@@ -308,6 +308,7 @@ cp -p third_party/lxb-gilrs/LICENSE-MIT GilRs-LICENSE-MIT.txt
 %{_datadir}/polkit-1/actions/org.linexinbar.locale.policy
 %{_datadir}/polkit-1/actions/org.linexinbar.drives.policy
 %{_datadir}/polkit-1/actions/org.linexinbar.power.policy
+%{_datadir}/polkit-1/actions/org.linexinbar.steam.policy
 %{_datadir}/doc/lxb-desktop/updates.md
 %{_bindir}/lxb-session
 %{_datadir}/wayland-sessions/lxb.desktop

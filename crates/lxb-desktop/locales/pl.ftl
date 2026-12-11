@@ -2393,6 +2393,22 @@ steam-parental-pin-rejected = Steam odrzucił PIN. Wpisz go ponownie.
 steam-parental-pin-submit = Odblokuj i zainstaluj
 steam-parental-pin-label = PIN
 
+steam-parental-pin-needs-four = Najpierw wpisz wszystkie cztery cyfry.
+steam-parental-pin-remember-home = Zapamiętaj w katalogu domowym
+steam-parental-pin-remember-system = Zapamiętaj dla całego komputera
+steam-parental-pin-remember-title = Zapamiętać ten PIN?
+steam-parental-pin-remember-plain = PIN zostanie zapisany otwartym tekstem — kto otworzy plik, ten go przeczyta.
+steam-parental-pin-remember-home-note = Trafi do katalogu domowego, do folderu ustawień powłoki. Nic nie wymaga autoryzacji i nic nie będzie pytane przy użyciu.
+steam-parental-pin-remember-system-note = Trafi do /etc, czytelny tylko dla administratora. Odczyt poprosi o hasło administratora raz na zalogowanie.
+steam-parental-pin-remember-wait = Zatwierdzić będzie można za { $seconds } s.
+steam-parental-pin-remember-waiting = Czekam na autoryzację…
+steam-parental-pin-remember-confirm = Zapamiętaj PIN
+steam-parental-pin-remember-failed = Nie udało się zapisać PIN-u.
+steam-parental-pin-remembered-home = PIN kontroli rodzicielskiej jest zapamiętany w katalogu domowym.
+steam-parental-pin-remembered-system = PIN kontroli rodzicielskiej jest zapamiętany w systemie, czytelny tylko dla administratora.
+steam-parental-pin-no-home = Nie ma katalogu domowego, w którym można go zapisać.
+steam-parental-pin-no-thread = Nie udało się rozpocząć zapisu.
+
 windows-remove-runtime-explanation = Pobrane pliki Protona i środowiska uruchomieniowego zostaną usunięte. Gry i zapisy pozostaną.
 windows-runtime-removed = Usunięto pobrane pliki Protona i środowiska uruchomieniowego. Gry i zapisy są nadal na dysku.
 

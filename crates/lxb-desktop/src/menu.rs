@@ -1083,6 +1083,18 @@ pub enum Command {
     /// answered long after the cursor has moved on.
     SteamInstallWithSteam(u32),
     SteamParentalPinSubmit,
+    /// Save the PIN in the field in the account's own config directory: the
+    /// shell writes it itself, nothing is asked, and anybody who can read the
+    /// home directory can read it.
+    SteamParentalPinRememberHome,
+    /// Save it on the machine instead, readable only by root. Reading it back
+    /// asks an administrator's password, once per sign-in.
+    SteamParentalPinRememberSystem,
+    /// The warning panel's confirm, held back for ten seconds and through
+    /// whatever authorization the save takes.
+    SteamParentalPinRememberConfirm,
+    /// Back to the field from the warning panel, with the PIN still in it.
+    SteamParentalPinBack,
     /// Accept the agreement on the panel, for the game it carries: the next
     /// agreement if the game has another, and the install once there is none.
     ///

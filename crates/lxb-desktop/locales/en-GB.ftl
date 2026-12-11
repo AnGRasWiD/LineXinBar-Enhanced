@@ -2343,6 +2343,22 @@ steam-parental-pin-rejected = Steam rejected the PIN. Enter it again.
 steam-parental-pin-submit = Unlock and install
 steam-parental-pin-label = PIN
 
+steam-parental-pin-needs-four = Type all four digits first.
+steam-parental-pin-remember-home = Remember it in my home directory
+steam-parental-pin-remember-system = Remember it for the whole machine
+steam-parental-pin-remember-title = Remember this PIN?
+steam-parental-pin-remember-plain = The PIN will be saved as plain text, and anyone who can open the file can read it.
+steam-parental-pin-remember-home-note = It goes in your home directory, in the shell's own settings folder. Nothing has to be authorized, and nothing is asked when it is used.
+steam-parental-pin-remember-system-note = It goes in /etc, readable only by the administrator. Reading it back asks for an administrator's password once per sign-in.
+steam-parental-pin-remember-wait = You can confirm in { $seconds } s.
+steam-parental-pin-remember-waiting = Waiting for authorization…
+steam-parental-pin-remember-confirm = Remember the PIN
+steam-parental-pin-remember-failed = The PIN could not be saved.
+steam-parental-pin-remembered-home = The parental PIN is remembered in the home directory.
+steam-parental-pin-remembered-system = The parental PIN is remembered on the machine, readable only by the administrator.
+steam-parental-pin-no-home = There is no home directory to save it in.
+steam-parental-pin-no-thread = The save could not be started.
+
 windows-remove-runtime-explanation = Remove the downloaded Proton and runtime files. Games and saves are kept.
 windows-runtime-removed = The downloaded Proton and runtime files were removed. Your games and saves are still on disk.
 

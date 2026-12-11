@@ -2443,6 +2443,22 @@ steam-parental-pin-rejected = Steam отклонил ПИН-код. Введит
 steam-parental-pin-submit = Разблокировать и установить
 steam-parental-pin-label = ПИН-код
 
+steam-parental-pin-needs-four = Сначала введите все четыре цифры.
+steam-parental-pin-remember-home = Запомнить в домашней папке
+steam-parental-pin-remember-system = Запомнить для всего компьютера
+steam-parental-pin-remember-title = Запомнить этот ПИН-код?
+steam-parental-pin-remember-plain = ПИН-код будет сохранён открытым текстом — любой, кто откроет файл, сможет его прочитать.
+steam-parental-pin-remember-home-note = Он попадёт в домашнюю папку, в папку настроек оболочки. Ничего не нужно авторизовывать, и при использовании ничего не спрашивается.
+steam-parental-pin-remember-system-note = Он попадёт в /etc и будет доступен только администратору. Для чтения потребуется пароль администратора — один раз за сеанс.
+steam-parental-pin-remember-wait = Подтвердить можно будет через { $seconds } с.
+steam-parental-pin-remember-waiting = Ожидание авторизации…
+steam-parental-pin-remember-confirm = Запомнить ПИН-код
+steam-parental-pin-remember-failed = Не удалось сохранить ПИН-код.
+steam-parental-pin-remembered-home = ПИН-код родительского контроля запомнен в домашней папке.
+steam-parental-pin-remembered-system = ПИН-код родительского контроля запомнен на компьютере и доступен только администратору.
+steam-parental-pin-no-home = Нет домашней папки, куда его сохранить.
+steam-parental-pin-no-thread = Не удалось начать сохранение.
+
 windows-remove-runtime-explanation = Загруженные файлы Proton и среды будут удалены. Игры и сохранения останутся.
 windows-runtime-removed = Загруженные файлы Proton и среды выполнения удалены. Игры и сохранения остались на диске.
 
