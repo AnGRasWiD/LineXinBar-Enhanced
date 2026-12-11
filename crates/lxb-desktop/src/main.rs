@@ -32945,10 +32945,11 @@ impl Shell {
         let service = panel.cursor.current_entry(&self.lattice)?.service()?;
         let anchor = ui::launch_origin(panel.width as f32, panel.height as f32);
 
-        let signed_in = self
-            .steam
-            .account()
-            .map(|account| crate::message!("steam-signed-in", "name" => account));
+        let signed_in = signed_in_sentence(
+            self.steam.account(),
+            self.steam.has_client(),
+            settings::show_game_account_names(),
+        );
         let information = launcher_information_rows(
             "Steam",
             installed_versions(self.steam.installed_where()),
@@ -42000,13 +42001,17 @@ impl Shell {
 mod launcher_information_tests {
     use super::*;
 
-    /// A launcher's two facts, in a band of their own at the head of its menu.
+    /// A launcher's own facts, in a band of their own at the head of its menu:
+    /// which version is on the machine, who is signed in, and whose sign-in was
+    /// saved.
     ///
-    /// The facts are the ones the row used to carry on its own second line, and
-    /// they are rows to be read rather than pressed: nothing about them can be
-    /// done from the menu. See [`launcher_information_rows`].
+    /// They are the ones the row used to carry on its own second line, and they
+    /// are rows to be read rather than pressed: nothing about them can be done
+    /// from the menu. See [`launcher_information_rows`] and
+    /// [`signed_in_sentence`], which is where the three questions about the
+    /// account are answered.
     #[test]
-    fn a_launchers_menu_says_which_version_is_here_and_whose_sign_in_was_saved() {
+    fn a_launchers_menu_says_what_is_true_of_the_machine() {
         // Nothing to say, and so no band: a machine with no client and no saved
         // sign-in has no information to give.
         assert!(launcher_information_rows("Steam", (false, false), None, (false, false)).is_empty());
@@ -42036,6 +42041,21 @@ mod launcher_information_tests {
             "the band is named on its first row"
         );
         assert_eq!(rows[1].stamp, None, "and named once");
+
+        // An account over a client that is not on the machine is a saved
+        // sign-in, and the band says that in its own words: nothing about being
+        // signed in.
+        assert_eq!(signed_in_sentence(Some("someone"), false, true), None);
+        assert_eq!(signed_in_sentence(None, true, true), None);
+        assert_eq!(
+            signed_in_sentence(Some("someone"), true, true).as_deref(),
+            Some("Signed in as someone")
+        );
+        // And a name the settings hide leaves the fact behind it.
+        assert_eq!(
+            signed_in_sentence(Some("someone"), true, false).as_deref(),
+            Some("Signed in")
+        );
 
         // And a menu keeps the rules it drew: the information is a band of its
         // own, and the boundaries between the rows under it are where they were.
@@ -42098,6 +42118,29 @@ fn launcher_information_rows(
         first.stamp = Some(crate::i18n::text("shell-information").to_string());
     }
     rows
+}
+
+/// What a launcher's own menu says about who is signed in, or nothing where
+/// there is nothing true to say.
+///
+/// Three questions and one answer, in one place because the three belong
+/// together. An account the shell remembers over a client that is not on the
+/// machine is a saved sign-in and nothing more — the band says so in those
+/// words, and "signed in as" over a client that is gone would be telling
+/// somebody they are in a place they cannot be. And a name the settings hide is
+/// not this menu's to print: what is left is the fact, said the way every other
+/// row in the shell says it when the names are hidden. See
+/// [`settings::show_game_account_names`].
+fn signed_in_sentence(
+    account: Option<&str>,
+    client_is_here: bool,
+    names_are_shown: bool,
+) -> Option<String> {
+    let account = account.filter(|_| client_is_here)?;
+    Some(match names_are_shown {
+        true => crate::message!("steam-signed-in", "name" => account),
+        false => crate::i18n::text("steam-account-signed-in").to_string(),
+    })
 }
 
 /// Which of a launcher's two versions is on the machine, as `(native, flatpak)`.
