@@ -7465,7 +7465,7 @@ impl Shell {
                 let _ = self.conn.flush();
             }
             panel.was_visible = visible;
-            let home = smoothstep(panel.home_linear);
+            let home = sized(panel.home_linear);
             let bar_rect = lerp_rect(
                 [0.0, 0.0, width as f32, height as f32],
                 panel.home_rect,
@@ -7814,7 +7814,7 @@ impl Shell {
                 {
                     let h = height as f32;
                     let age = self.guide.age();
-                    let home_here = smoothstep(panel.home_linear);
+                    let home_here = sized(panel.home_linear);
                     let start_card_rect_here = start_card_rect;
                     let grow = 4.0;
                     let items = self.guide.items(closable);
@@ -7906,7 +7906,7 @@ impl Shell {
                         scene.quads.push(ui::selection_frame(
                                 at,
                                 radius,
-                                (ui::guide_arrival(age) * (1.0 - mix) + mix) * smoothstep(panel.home_linear),
+                                (ui::guide_arrival(age) * (1.0 - mix) + mix) * sized(panel.home_linear),
                                 h,
                             ));
                     }
@@ -7946,7 +7946,7 @@ impl Shell {
                     legend,
                     guide_legend,
                     &self.guide,
-                    smoothstep(panel.home_linear),
+                    sized(panel.home_linear),
                     width as f32,
                     height as f32,
                     &Slots {
@@ -51422,6 +51422,28 @@ mod flight_tests {
         // Turning round: the next frame is a step back from here, not a jump.
         let reversed = approach(position, 0.0, step);
         assert!((position - reversed - step).abs() < 1e-6);
+    }
+
+    /// The start screen's own size runs on a quadratic, in and out by the same
+    /// amount: the shrink is the grow run backwards, and it leaves a little
+    /// softer than the cubic everything else here uses — see [`sized`].
+    #[test]
+    fn the_start_screens_size_runs_on_a_quadratic_ramp() {
+        assert_eq!(sized(0.0), 0.0);
+        assert_eq!(sized(0.5), 0.5, "half the clock is half the way there");
+        assert_eq!(sized(1.0), 1.0);
+        for step in 1..10 {
+            let t = step as f32 / 10.0;
+            assert!(
+                (sized(t) + sized(1.0 - t) - 1.0).abs() < 1e-6,
+                "symmetric at {t}"
+            );
+            if t < 0.5 {
+                assert!(sized(t) < smoothstep(t), "softer off the mark at {t}");
+            } else if t > 0.5 {
+                assert!(sized(t) > smoothstep(t), "and softer into the end at {t}");
+            }
+        }
     }
 
     #[test]
