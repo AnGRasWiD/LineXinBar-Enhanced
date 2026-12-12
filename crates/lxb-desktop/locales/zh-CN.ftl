@@ -2,6 +2,8 @@
 # Choosing a language sets the system language too (systemd-localed and the
 # locale of every program the shell opens); the notes say where that stands.
 # `why` is the locale service's own sentence, in its words.
+groups-installed-ungrouped = 已安装，无分组
+groups-uninstalled = 未安装
 language-title = 语言
 language-description = 界面和系统的语言
 language-choice-description = 切换界面和系统的语言
@@ -18,6 +20,13 @@ polkit-holds-panel-never-asked = 此会话持有 polkit 的密码面板，却从
 polkit-not-this-sessions-agent = 此界面不是本会话的 polkit 代理，因此 polkitd 从未把问题交给它。
 
 # Settings: page titles, row labels, values and the descriptions under them.
+settings-grouping-classic = 经典
+settings-grouping-compact = 紧凑
+settings-grouping-mixed = 混合
+settings-grouping-show-uninstalled = 显示未安装的游戏
+settings-grouping-simple = 简单
+settings-grouping-ungrouped-again = 在标题下重复无分组的游戏
+settings-grouping-uninstalled-in-groups = 在分组下显示未安装的游戏
 shell-a-band-of-water-lit-as-three-sheets = 一条水带，照成三层
 shell-a-filament-bulb = 一只白炽灯泡
 shell-a-little-larger-than-the-application-chose = 比应用程序选择的稍大一些
@@ -133,6 +142,7 @@ shell-get-the-artwork-again = 重新获取图片
 shell-go-back-to-the-plain-mark = 回到朴素的图标
 shell-graphics = 图形
 shell-greys-are-exact-here-and-strong-colour-is-close = 此处灰阶精确；浓烈色彩接近
+shell-grouping = 分组
 shell-half-again-as-large = 放大到一倍半
 shell-hardware-address = 硬件地址
 shell-high-dynamic-range = 高动态范围

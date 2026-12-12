@@ -3269,6 +3269,65 @@ pub fn build(
                 });
             }
 
+            // A group's picture is a collage: up to four of the games in it,
+            // one to each quarter of the card, each in colour or drained by
+            // whether *that* game is on the disk — which is the whole of what
+            // a group's cover says, and why the user asked for a collage
+            // rather than for one of the covers standing for the rest. See
+            // [`crate::apps::Group`], which carries the games and their state.
+            //
+            // One picture fills the card, two stand side by side, and three
+            // or four make a square with the fourth quarter left as glass.
+            // Each quarter is fitted rather than cropped: a cover cut to a
+            // square loses the bottom of the capsule, which is where the name
+            // is.
+            if let Entry::Group(group) = entry {
+                if let Some([cx, cy, cw, ch]) = card {
+                    let mount = card_mount(shape.unwrap_or(COVER_ASPECT), ch);
+                    let (room_w, room_h) = (cw - mount * 2.0, ch - mount * 2.0);
+                    let count = group.cover.len().min(4);
+                    let (across, down) = match count {
+                        0 | 1 => (1, 1),
+                        2 => (2, 1),
+                        _ => (2, 2),
+                    };
+                    let gap = mount;
+                    let tile_w = (room_w - gap * (across as f32 - 1.0)) / across as f32;
+                    let tile_h = (room_h - gap * (down as f32 - 1.0)) / down as f32;
+                    let radius = (ch * CARD_CORNER - mount)
+                        .max(0.0)
+                        .min(tile_w.min(tile_h) * 0.5);
+                    for (index, (app_id, installed)) in
+                        group.cover.iter().take(count).enumerate()
+                    {
+                        let Some(thumb) = slots
+                            .cover(*app_id)
+                            .filter(|thumb| thumb.aspect.is_finite() && thumb.aspect > 0.0)
+                        else {
+                            continue;
+                        };
+                        let (w, h) = if thumb.aspect >= tile_w / tile_h {
+                            (tile_w, tile_w / thumb.aspect)
+                        } else {
+                            (tile_h * thumb.aspect, tile_h)
+                        };
+                        let at_x = cx + mount + (index % across) as f32 * (tile_w + gap);
+                        let at_y = cy + mount + (index / across) as f32 * (tile_h + gap);
+                        quads.push(Quad {
+                            x: at_x + (tile_w - w) / 2.0,
+                            y: at_y + (tile_h - h) / 2.0,
+                            w,
+                            h,
+                            slot: thumb.slot,
+                            color: [1.0, 1.0, 1.0, alpha],
+                            radius,
+                            drain: if *installed { 0.0 } else { 1.0 },
+                            ..Quad::default()
+                        });
+                    }
+                }
+            }
+
             // The picture a file in a folder is *of*, in the round hole its glyph
             // would have had.
             //

@@ -2,6 +2,8 @@
 # Choosing a language sets the system language too (systemd-localed and the
 # locale of every program the shell opens); the notes say where that stands.
 # `why` is the locale service's own sentence, in its words.
+groups-installed-ungrouped = इंस्टॉल, बिना समूह
+groups-uninstalled = इंस्टॉल नहीं
 language-title = भाषा
 language-description = शेल और सिस्टम की भाषा
 language-choice-description = शेल और सिस्टम की भाषा बदलता है
@@ -18,6 +20,13 @@ polkit-holds-panel-never-asked = यह सत्र polkit का पासव�
 polkit-not-this-sessions-agent = यह शेल इस सत्र का polkit एजेंट नहीं है, इसलिए polkitd ने उसे कभी प्रश्न नहीं दिया।
 
 # Settings: page titles, row labels, values and the descriptions under them.
+settings-grouping-classic = क्लासिक
+settings-grouping-compact = संक्षिप्त
+settings-grouping-mixed = मिश्रित
+settings-grouping-show-uninstalled = इंस्टॉल न किए गए गेम दिखाएँ
+settings-grouping-simple = सरल
+settings-grouping-ungrouped-again = बिना समूह वाले गेम शीर्षक के नीचे दोहराएँ
+settings-grouping-uninstalled-in-groups = इंस्टॉल न किए गए गेम उनके समूहों के नीचे दिखाएँ
 shell-a-band-of-water-lit-as-three-sheets = पानी की एक पट्टी, तीन परतों की तरह रोशन
 shell-a-filament-bulb = एक फ़िलामेंट बल्ब
 shell-a-little-larger-than-the-application-chose = ऐप्लिकेशन के चुने आकार से थोड़ा बड़ा
@@ -133,6 +142,7 @@ shell-get-the-artwork-again = आर्टवर्क फिर से ला�
 shell-go-back-to-the-plain-mark = सादे चिह्न पर वापस जाएँ
 shell-graphics = ग्राफ़िक्स
 shell-greys-are-exact-here-and-strong-colour-is-close = यहाँ स्लेटी रंग सटीक हैं; गहरे रंग लगभग सही
+shell-grouping = समूहन
 shell-half-again-as-large = डेढ़ गुना बड़ा
 shell-hardware-address = हार्डवेयर पता
 shell-high-dynamic-range = हाई डायनैमिक रेंज

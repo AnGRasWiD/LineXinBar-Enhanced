@@ -1,4 +1,6 @@
 # Język powłoki. Nazwy języków są podawane w ich własnym języku.
+groups-installed-ungrouped = Zainstalowane bez grupy
+groups-uninstalled = Niezainstalowane
 language-title = Język
 language-description = Język powłoki i systemu
 language-choice-description = Przełącza język powłoki i systemu
@@ -15,6 +17,13 @@ polkit-holds-panel-never-asked = Ta sesja ma panel hasła polkit, a mimo to nie 
 polkit-not-this-sessions-agent = Ta powłoka nie jest agentem polkit tej sesji, więc polkitd nie przekazał jej pytania.
 
 # Ustawienia: tytuły stron, etykiety wierszy, wartości i opisy pod nimi.
+settings-grouping-classic = Klasyczne
+settings-grouping-compact = Kompaktowe
+settings-grouping-mixed = Mieszane
+settings-grouping-show-uninstalled = Pokazuj niezainstalowane gry
+settings-grouping-simple = Proste
+settings-grouping-ungrouped-again = Powtarzaj gry bez grupy pod nagłówkiem
+settings-grouping-uninstalled-in-groups = Pokazuj niezainstalowane gry w ich grupach
 shell-a-band-of-water-lit-as-three-sheets = Wstęga wody z trzema warstwami światła
 shell-a-filament-bulb = Światło żarówki
 shell-a-little-larger-than-the-application-chose = Nieco większy rozmiar
@@ -130,6 +139,7 @@ shell-get-the-artwork-again = Pobierz grafiki ponownie
 shell-go-back-to-the-plain-mark = Przywróć zwykłą ikonę
 shell-graphics = Grafika
 shell-greys-are-exact-here-and-strong-colour-is-close = Szarości są tu dokładne; mocne barwy — zbliżone
+shell-grouping = Grupowanie
 shell-half-again-as-large = Półtora raza większy rozmiar
 shell-hardware-address = Adres sprzętowy
 shell-high-dynamic-range = Szeroki zakres dynamiki

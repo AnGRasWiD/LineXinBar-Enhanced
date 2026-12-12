@@ -2,6 +2,8 @@
 # Choosing a language sets the system language too (systemd-localed and the
 # locale of every program the shell opens); the notes say where that stands.
 # `why` is the locale service's own sentence, in its words.
+groups-installed-ungrouped = Instalado, sem grupo
+groups-uninstalled = Não instalado
 language-title = Idioma
 language-description = O idioma da interface e do sistema
 language-choice-description = Muda o idioma da interface e do sistema
@@ -18,6 +20,13 @@ polkit-holds-panel-never-asked = Esta sessão detém o painel de senha do polkit
 polkit-not-this-sessions-agent = Esta interface não é o agente polkit desta sessão, então o polkitd nunca lhe entregou a pergunta.
 
 # Settings: page titles, row labels, values and the descriptions under them.
+settings-grouping-classic = Clássico
+settings-grouping-compact = Compacto
+settings-grouping-mixed = Misto
+settings-grouping-show-uninstalled = Mostrar jogos não instalados
+settings-grouping-simple = Simples
+settings-grouping-ungrouped-again = Repetir jogos sem grupo sob um título
+settings-grouping-uninstalled-in-groups = Mostrar jogos não instalados sob seus grupos
 shell-a-band-of-water-lit-as-three-sheets = Uma faixa de água, iluminada como três lâminas
 shell-a-filament-bulb = Uma lâmpada de filamento
 shell-a-little-larger-than-the-application-chose = Um pouco maior do que o aplicativo escolheu
@@ -133,6 +142,7 @@ shell-get-the-artwork-again = Buscar as imagens de novo
 shell-go-back-to-the-plain-mark = Voltar ao símbolo simples
 shell-graphics = Gráficos
 shell-greys-are-exact-here-and-strong-colour-is-close = Aqui os cinzas são exatos; a cor intensa, aproximada
+shell-grouping = Agrupamento
 shell-half-again-as-large = Uma vez e meia maior
 shell-hardware-address = Endereço de hardware
 shell-high-dynamic-range = Alto alcance dinâmico

@@ -392,7 +392,11 @@ fn press_for(entry: &Entry) -> Option<Press> {
         | Entry::Sweep(_)
         | Entry::Done(_)
         | Entry::Trashed(_)
-        | Entry::Stored(_) => None,
+        | Entry::Stored(_)
+        // A heading is where the column is, not somewhere to go: the search
+        // lists games flat, and a group in its results would be a row about
+        // the list rather than about what was found.
+        | Entry::Group(_) => None,
     }
 }
 

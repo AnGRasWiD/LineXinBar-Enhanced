@@ -525,6 +525,11 @@ pub enum Entry {
     /// RetroArch, under Steam at the head of the Games column: the way in to
     /// somebody's own ROM folder, and afterwards the way back out of it.
     ///
+    /// A heading over a stretch of games: one of the client's groups, the
+    /// automatic group of installed games in no group, or everything that is
+    /// not on the disk. Not a folder: nothing opens, because the games under
+    /// it are the column itself. See [`Group`].
+    Group(Group),
     /// The same row as [`Entry::Steam`] and for the same reasons — it is a way
     /// in to a column rather than a program to start, and where RetroArch's own
     /// desktop entry exists this one takes its place; see
@@ -768,6 +773,30 @@ pub enum About {
     /// the row is rebuilt when *that* changes, which is the same moment every
     /// other row of its page is. See [`crate::network`].
     Listed(Vec<(String, String)>),
+}
+
+/// A heading over a stretch of a library: one of the client's own groups, the
+/// automatic group of installed games in no group, or everything that is not
+/// on the disk. See [`crate::groups`], which decides where they stand and what
+/// is under them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Group {
+    /// What the heading says — the client's own name for its group, or the
+    /// shell's word for one of the two it owns.
+    pub title: String,
+    /// The line under it: how many games are under it.
+    pub note: String,
+    /// Which group it is, for the things that can be done to one — adding a
+    /// game, renaming it, forgetting it. `None` for the two headings the shell
+    /// owns, which are not groups anybody can edit.
+    pub id: Option<String>,
+    /// Up to four games to draw the heading's picture from — a collage of what
+    /// is in the group — with whether each is on the disk, which is what that
+    /// quarter of the collage is coloured by.
+    pub cover: Vec<(u32, bool)>,
+    /// How deep the heading sits: 1 for a group, 2 for a subgroup of the
+    /// uninstalled games. See [`crate::groups::Section`].
+    pub depth: u8,
 }
 
 /// The Steam row, as the head of the Games column.
@@ -3562,6 +3591,7 @@ impl Entry {
             Entry::Choice(choice) => &choice.title,
             Entry::Bar(bar) => &bar.title,
             Entry::Search(search) => search.label(),
+            Entry::Group(group) => &group.title,
             Entry::Steam(_) => "Steam",
             Entry::RetroArch(_) => "RetroArch",
             Entry::Epic(_) => crate::heroic::TITLE,
@@ -3610,6 +3640,9 @@ impl Entry {
             Entry::Steam(service) if service.package_setup => {
                 Some(crate::i18n::text("launcher-downloading-and-installing"))
             }
+            // How many games are under the heading, which is the one thing a
+            // group's row has to say beyond its name.
+            Entry::Group(group) => Some(&group.note),
             Entry::Steam(service) => Some(&service.comment),
             Entry::RetroArch(emulation) => Some(&emulation.comment),
             Entry::Epic(store) => Some(&store.comment),
@@ -3652,6 +3685,7 @@ impl Entry {
                 folder.comment_message = None;
                 folder.comment = Some(line);
             }
+            Entry::Group(group) => group.note = line,
             Entry::Steam(service) => service.comment = line,
             Entry::RetroArch(emulation) | Entry::Epic(emulation) | Entry::Ps3(emulation) => {
                 emulation.comment = line
@@ -3773,6 +3807,10 @@ impl Entry {
             Entry::Bar(_) => None,
             Entry::Search(search) => Some(search.icon()),
             Entry::Steam(_) | Entry::Game(_) => Some(crate::icons::STEAM),
+            // A heading's mark is its picture, which is a collage of what is
+            // in it rather than an icon: there is no glyph a group could wear
+            // that would say more than the covers under it. See [`Group`].
+            Entry::Group(_) => None,
             // The mark that arrived with the package, which is the one thing
             // every row of that column has in common. A machine whose package
             // is there but whose drawing is not falls back to the pad — see

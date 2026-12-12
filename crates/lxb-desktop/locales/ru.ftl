@@ -2,6 +2,8 @@
 # Choosing a language sets the system language too (systemd-localed and the
 # locale of every program the shell opens); the notes say where that stands.
 # `why` is the locale service's own sentence, in its words.
+groups-installed-ungrouped = Установлено, без группы
+groups-uninstalled = Не установлено
 language-title = Язык
 language-description = Язык оболочки и системы
 language-choice-description = Переключает язык оболочки и системы
@@ -18,6 +20,13 @@ polkit-holds-panel-never-asked = Этот сеанс держит панель �
 polkit-not-this-sessions-agent = Эта оболочка не является агентом polkit этого сеанса, поэтому polkitd так и не передал ей вопрос.
 
 # Settings: page titles, row labels, values and the descriptions under them.
+settings-grouping-classic = Классический
+settings-grouping-compact = Компактный
+settings-grouping-mixed = Смешанный
+settings-grouping-show-uninstalled = Показывать неустановленные игры
+settings-grouping-simple = Простой
+settings-grouping-ungrouped-again = Повторять игры без группы под заголовком
+settings-grouping-uninstalled-in-groups = Показывать неустановленные игры в их группах
 shell-a-band-of-water-lit-as-three-sheets = Полоса воды, освещённая как три слоя
 shell-a-filament-bulb = Лампа накаливания
 shell-a-little-larger-than-the-application-chose = Чуть больше, чем выбрало приложение
@@ -133,6 +142,7 @@ shell-get-the-artwork-again = Получить оформление заново
 shell-go-back-to-the-plain-mark = Вернуться к простому знаку
 shell-graphics = Графика
 shell-greys-are-exact-here-and-strong-colour-is-close = Серые тона здесь точны; насыщенный цвет — близок
+shell-grouping = Группировка
 shell-half-again-as-large = В полтора раза больше
 shell-hardware-address = Аппаратный адрес
 shell-high-dynamic-range = Расширенный динамический диапазон

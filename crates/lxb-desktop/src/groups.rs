@@ -44,6 +44,42 @@ pub enum Mode {
     Mixed,
 }
 
+impl Mode {
+    /// The name the settings file holds it under, which is also what the rows
+    /// of the Grouping list are keyed on.
+    pub fn key(self) -> &'static str {
+        match self {
+            Mode::Classic => "classic",
+            Mode::Simple => "simple",
+            Mode::Compact => "compact",
+            Mode::Mixed => "mixed",
+        }
+    }
+
+    /// And the mode that name means, `None` for a name this shell does not
+    /// have — a file from a later version keeps its word, and the default is
+    /// what the session comes up in.
+    pub fn from_key(key: &str) -> Option<Mode> {
+        match key {
+            "classic" => Some(Mode::Classic),
+            "simple" => Some(Mode::Simple),
+            "compact" => Some(Mode::Compact),
+            "mixed" => Some(Mode::Mixed),
+            _ => None,
+        }
+    }
+
+    /// What each one is called on the Grouping list, in the user's words.
+    pub fn said(self) -> &'static str {
+        match self {
+            Mode::Classic => "settings-grouping-classic",
+            Mode::Simple => "settings-grouping-simple",
+            Mode::Compact => "settings-grouping-compact",
+            Mode::Mixed => "settings-grouping-mixed",
+        }
+    }
+}
+
 /// What the column shows, of what the library holds.
 ///
 /// The switches the user asked for, and they are all on by default: a session
@@ -120,9 +156,10 @@ pub struct Section {
 /// is what the client says its groups are. A game whose app id is in no
 /// collection is in no group; one in two is in both, which is what Steam does
 /// with it too.
-pub fn sections(games: &[Game], collections: &[Collection], showing: Showing) -> Vec<Section> {
+pub fn sections(games: &[&Game], collections: &[Collection], showing: Showing) -> Vec<Section> {
     let listed: Vec<&Game> = games
         .iter()
+        .copied()
         .filter(|game| showing.uninstalled || game.installed)
         .collect();
     let installed: Vec<&Game> = listed.iter().copied().filter(|game| game.installed).collect();
@@ -225,7 +262,14 @@ pub fn sections(games: &[Game], collections: &[Collection], showing: Showing) ->
 
     // The automatic group of installed games in no group, under the groups
     // and over the uninstalled ones — the user's own place for it.
-    if showing.mode == Mode::Mixed && showing.ungrouped_again {
+    //
+    // Only where there are groups for it to stand under: a machine with none
+    // at all would have the same games twice in a row, once bare and once
+    // under a heading that says nothing the list above it has not said.
+    let drew_a_group = sections.iter().any(|section| {
+        matches!(section.heading, Heading::Collection { .. })
+    });
+    if showing.mode == Mode::Mixed && showing.ungrouped_again && drew_a_group {
         let bare = installed
             .iter()
             .filter(|game| !in_any_group(collections, game))
@@ -345,7 +389,9 @@ mod tests {
     /// games in no group, and everything else last.
     #[test]
     fn mixed_puts_the_games_in_no_group_first_and_uninstalled_last() {
-        let sections = sections(&library(), &collections(), Showing::default());
+        let library = library();
+        let games: Vec<&Game> = library.iter().collect();
+        let sections = sections(&games, &collections(), Showing::default());
         assert_eq!(
             headings(&sections),
             vec![
@@ -381,7 +427,9 @@ mod tests {
             mode: Mode::Simple,
             ..Showing::default()
         };
-        let sections = sections(&library(), &collections(), showing);
+        let library = library();
+        let games: Vec<&Game> = library.iter().collect();
+        let sections = sections(&games, &collections(), showing);
         assert_eq!(
             headings(&sections),
             vec!["(bare)", "(uninstalled)", "Group A"]
@@ -398,7 +446,9 @@ mod tests {
             mode: Mode::Compact,
             ..Showing::default()
         };
-        let sections = sections(&library(), &collections(), showing);
+        let library = library();
+        let games: Vec<&Game> = library.iter().collect();
+        let sections = sections(&games, &collections(), showing);
         assert_eq!(
             headings(&sections),
             vec!["Group A", "Group B", "(uninstalled)", "Group A"]
@@ -415,7 +465,9 @@ mod tests {
             mode: Mode::Classic,
             ..Showing::default()
         };
-        let sections = sections(&library(), &collections(), showing);
+        let library = library();
+        let games: Vec<&Game> = library.iter().collect();
+        let sections = sections(&games, &collections(), showing);
         assert_eq!(headings(&sections), vec!["(bare)"]);
         assert_eq!(sections[0].games, vec![1, 2, 3, 4, 5]);
         assert_eq!(sections[0].depth, 0);
@@ -429,7 +481,9 @@ mod tests {
             uninstalled_in_groups: true,
             ..Showing::default()
         };
-        let sections = sections(&library(), &collections(), showing);
+        let library = library();
+        let games: Vec<&Game> = library.iter().collect();
+        let sections = sections(&games, &collections(), showing);
         assert_eq!(sections[1].games, vec![2, 4], "the group now says both");
         assert_eq!(sections[3].games, vec![1], "and the automatic group is alone");
         // Uninstalled is still there, and still holds both of the missing
@@ -442,9 +496,10 @@ mod tests {
     /// subgroups, because it belongs to none of them.
     #[test]
     fn the_uninstalled_heading_holds_what_no_group_does() {
-        let games = vec![game(7, "Nothing", false)];
+        let library = vec![game(7, "Nothing", false)];
         // No collections at all, so that the only heading that can be drawn is
         // the one this is about.
+        let games: Vec<&Game> = library.iter().collect();
         let sections = sections(&games, &[], Showing::default());
         assert_eq!(headings(&sections), vec!["(uninstalled)"]);
         assert_eq!(sections[0].games, vec![7]);
@@ -454,8 +509,9 @@ mod tests {
     /// be somewhere for the first game to be dragged to.
     #[test]
     fn an_empty_group_is_drawn() {
-        let games = vec![game(1, "Alone", true)];
+        let library = vec![game(1, "Alone", true)];
         let groups = vec![collection("uc-empty", "Empty", &[])];
+        let games: Vec<&Game> = library.iter().collect();
         let sections = sections(&games, &groups, Showing::default());
         assert_eq!(
             headings(&sections),
@@ -471,13 +527,14 @@ mod tests {
     fn the_clients_own_filters_are_not_drawn_as_groups() {
         let mut installed = collection("uc-installed", "Installed", &[]);
         installed.dynamic = true;
-        let games = vec![game(1, "Alone", true), game(2, "Bothy", true)];
+        let library = vec![game(1, "Alone", true), game(2, "Bothy", true)];
+        let games: Vec<&Game> = library.iter().collect();
         let sections = sections(&games, &[installed], Showing::default());
-        assert_eq!(
-            headings(&sections),
-            vec!["(bare)", "(installed, no group)"],
-            "the filter is skipped, and both games are in no group"
-        );
+        // The filter is skipped, and both games are in no group — and with no
+        // group drawn at all, the automatic one is not drawn either: the bare
+        // stretch above says the same thing, and a heading that repeated the
+        // list under it would be a heading saying nothing.
+        assert_eq!(headings(&sections), vec!["(bare)"]);
     }
 
     /// With the uninstalled games hidden, the headings that were only about
@@ -488,7 +545,9 @@ mod tests {
             uninstalled: false,
             ..Showing::default()
         };
-        let sections = sections(&library(), &collections(), showing);
+        let library = library();
+        let games: Vec<&Game> = library.iter().collect();
+        let sections = sections(&games, &collections(), showing);
         assert_eq!(
             headings(&sections),
             vec!["(bare)", "Group A", "Group B", "(installed, no group)"]

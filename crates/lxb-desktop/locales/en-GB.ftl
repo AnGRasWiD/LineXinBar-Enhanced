@@ -2,6 +2,8 @@
 # Choosing a language sets the system language too (systemd-localed and the
 # locale of every program the shell opens); the notes say where that stands.
 # `why` is the locale service's own sentence, in its words.
+groups-installed-ungrouped = Installed, no group
+groups-uninstalled = Not installed
 language-title = Language
 language-description = The language of the shell and the system
 language-choice-description = Switches the shell and the system language
@@ -18,6 +20,13 @@ polkit-holds-panel-never-asked = This session holds polkit's password panel and 
 polkit-not-this-sessions-agent = This shell is not this session's polkit agent, so polkitd never gave it the question.
 
 # Settings: page titles, row labels, values and the descriptions under them.
+settings-grouping-classic = Classic
+settings-grouping-compact = Compact
+settings-grouping-mixed = Mixed
+settings-grouping-show-uninstalled = Show games that are not installed
+settings-grouping-simple = Simple
+settings-grouping-ungrouped-again = Repeat games in no group under a heading
+settings-grouping-uninstalled-in-groups = Show games that are not installed under their groups
 shell-a-band-of-water-lit-as-three-sheets = A band of water, lit as three sheets
 shell-a-filament-bulb = A filament bulb
 shell-a-little-larger-than-the-application-chose = A little larger than the application chose
@@ -133,6 +142,7 @@ shell-get-the-artwork-again = Get the artwork again
 shell-go-back-to-the-plain-mark = Go back to the plain mark
 shell-graphics = Graphics
 shell-greys-are-exact-here-and-strong-colour-is-close = Greys are exact here; strong colour is close
+shell-grouping = Grouping
 shell-half-again-as-large = Half again as large
 shell-hardware-address = Hardware address
 shell-high-dynamic-range = High dynamic range

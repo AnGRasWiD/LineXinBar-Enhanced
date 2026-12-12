@@ -1310,6 +1310,15 @@ pub enum Event {
     /// list of edits would need both sides to agree about a list they cannot
     /// both see.
     Library(Vec<Game>),
+    /// The client's own collections, whole, on the same terms as the library
+    /// above. Read off the disk rather than asked of the client, so they
+    /// arrive on a machine that is signed out of Steam too — a group is a
+    /// fact about this machine, like which games are installed.
+    ///
+    /// Delivered on every look rather than when it changes: comparing two
+    /// lists of groups is comparing their names and their games, and the
+    /// shell does that anyway to decide whether to draw again.
+    Collections(Vec<crate::collections::Collection>),
 }
 
 /// The shell's handle on all of it.
@@ -2714,11 +2723,7 @@ fn restore(
         let _ = events.send(Event::LibraryAsOf(
             remembered.as_ref().map(|restored| restored.read_at),
         ));
-        let _ = events.send(Event::Library(the_library(
-            &owned,
-            &installed_now(),
-            stored.steam_id,
-        )));
+        announce_the_library(&events, &owned, &installed_now(), stored.steam_id);
     }
 
     // `announced` and the remembered catalogue both travel into the connection,
@@ -4152,6 +4157,26 @@ fn the_library(owned: &[library::Game], on_the_disk: &OnTheDisk, steam_id: u64) 
     library::sorted(games)
 }
 
+/// Say what the library is, and what its groups are.
+///
+/// One function because the two are announced together everywhere: a column
+/// drawn from one without the other is a column whose groups are a look behind
+/// what is in it, and there is nothing to watch for a group changing but the
+/// file itself. See [`Event::Collections`].
+fn announce_the_library(
+    events: &Sender<Event>,
+    owned: &[library::Game],
+    on_the_disk: &OnTheDisk,
+    steam_id: u64,
+) {
+    let _ = events.send(Event::Library(the_library(owned, on_the_disk, steam_id)));
+    let collections = match &on_the_disk.root {
+        Some(root) => collections::collections_in(root, Some(steam_id)),
+        None => Vec::new(),
+    };
+    let _ = events.send(Event::Collections(collections));
+}
+
 /// Look at the disk now rather than at the next interval.
 ///
 /// Something has just been asked of it that changes what a row says, and
@@ -5120,11 +5145,7 @@ fn answer_cm(
             take_back_any_offline_mode(&stored.account);
             let _ = events.send(Event::Reach(Reach::Online));
             if client::Where::find().is_some() {
-                let _ = events.send(Event::Library(the_library(
-                    &owned,
-                    &installed_now(),
-                    stored.steam_id,
-                )));
+                announce_the_library(&events, &owned, &installed_now(), stored.steam_id);
             }
             State::In {
                 stored,
@@ -5169,11 +5190,7 @@ fn answer_cm(
             // Not a memory any more: what is on the screen is what Steam just
             // said, and a row dating it would be dating the present.
             let _ = events.send(Event::LibraryAsOf(None));
-            let _ = events.send(Event::Library(the_library(
-                &owned,
-                &installed_now(),
-                stored.steam_id,
-            )));
+            announce_the_library(&events, &owned, &installed_now(), stored.steam_id);
             let _ = events.send(Event::LibraryLoading(false));
             State::In {
                 stored,
@@ -5749,11 +5766,7 @@ fn advance(
                 let moving = watching.anything_is_moving()
                     || installed.values().any(|game| game.standing.moving());
                 if has_client {
-                    let _ = events.send(Event::Library(the_library(
-                        &owned,
-                        &on_the_disk,
-                        stored.steam_id,
-                    )));
+                    announce_the_library(&events, &owned, &on_the_disk, stored.steam_id);
                 }
                 next_installed = now
                     + match moving {

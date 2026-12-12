@@ -1019,6 +1019,19 @@ struct Cli {
     #[arg(long, hide = true, value_delimiter = ',', value_parser = parse_debug_game)]
     debug_steam_library: Vec<(String, std::primitive::bool, Option<u8>)>,
 
+    /// Pretend the client has these groups, as a comma-separated list of
+    /// `name:1:2:3` (`--debug-steam-collections 'Group A:1:2,Group B:3'`).
+    ///
+    /// Development aid, and the one the groups needed: the sections a library
+    /// is drawn in come from the *client's* collections, so a session with no
+    /// account — or one looking at an invented library — has none of them, and
+    /// the arrangement could not be looked at or screenshotted at all. The
+    /// numbers are the app ids `--debug-steam-library` invents, which it
+    /// numbers from one; a group naming an id nobody invented is a group with
+    /// nothing in it, which is a state worth being able to look at too.
+    #[arg(long, hide = true, value_delimiter = ',', value_parser = parse_debug_group)]
+    debug_steam_collections: Vec<(String, Vec<u32>)>,
+
     /// Pretend this account knows these people and has conversations with each
     /// of them, as a comma-separated list of names
     /// (`--debug-steam-chat 'Ann,Bea,Cal,Dee,Eve'`).
@@ -1539,6 +1552,9 @@ fn main() -> anyhow::Result<()> {
     };
     if !cli.debug_steam_library.is_empty() {
         steam.invent(&cli.debug_steam_library);
+    }
+    if !cli.debug_steam_collections.is_empty() {
+        steam.invent_groups(&cli.debug_steam_collections);
     }
     if !cli.debug_steam_chat.is_empty() {
         steam.invent_conversations(&cli.debug_steam_chat);
@@ -20950,6 +20966,15 @@ impl Shell {
                 self.context_menu.descend(title, entries);
             }
             menu::Command::SteamSortBy(sort) => self.sort_steam_library(sort),
+            // The same shape as Sort one row up: the panel stays where it is
+            // and shows the arrangements and the switches.
+            menu::Command::SteamGrouping => {
+                let entries = grouping_rows(settings::grouping());
+                let title = Some(menu::Title::new(apps::steam_title()));
+                self.context_menu.descend(title, entries);
+            }
+            menu::Command::SteamGroupingMode(mode) => self.group_steam_library(mode),
+            menu::Command::SteamGroupingSwitch(which) => self.flip_the_grouping(which),
             menu::Command::EpicSort => {
                 let entries = library_sort_rows(
                     self.heroic.sort(),
@@ -26788,7 +26813,7 @@ impl Shell {
         if changed.account && self.steam.account().is_some() && settings::steam_at_startup() {
             self.start_steam_in_the_background();
         }
-        if changed.library {
+        if changed.library || changed.collections {
             let rows = self.steam.rows();
             tracing::info!(games = rows.len(), "the Steam library changed");
             self.shelve_games(rows);
@@ -32483,6 +32508,65 @@ impl Shell {
         {
             panel.cursor.rest_on_first_row(lattice);
         }
+        self.needs_redraw = true;
+    }
+
+    /// Put the library into one of the arrangements, and write it down.
+    ///
+    /// The same shape as [`Self::sort_steam_library`] and for the same reason:
+    /// the arrangement is about the column, and the column is where the user
+    /// is standing when they ask for it. The rows are rebuilt from the same
+    /// one place [`steam::Steam::rows`] has always been, so the sections and
+    /// the games under them cannot disagree with the list the rest of the
+    /// shell knows.
+    fn group_steam_library(&mut self, mode: crate::groups::Mode) {
+        let mut showing = settings::grouping();
+        if showing.mode == mode {
+            return;
+        }
+        showing.mode = mode;
+        settings::remember_grouping(showing);
+        tracing::info!(arrangement = mode.key(), "listing the Steam library in groups");
+        self.shelve_games(self.steam.rows());
+        // At the head of the list, as a Sort is: the shape of the column has
+        // changed, and the game the cursor happened to be on is somewhere
+        // else in it now — which is exactly what somebody who has just asked
+        // for a different arrangement is looking at.
+        let Some(at) = self.steam_column() else {
+            return;
+        };
+        let lattice = &self.lattice;
+        if let Some(panel) = self
+            .panels
+            .get_mut(self.focused_panel)
+            .filter(|panel| panel.cursor.selected_category == at && panel.cursor.depth() == 0)
+        {
+            panel.cursor.rest_on_first_row(lattice);
+        }
+        self.needs_redraw = true;
+    }
+
+    /// Turn one of the grouping switches over, and write it down.
+    ///
+    /// Nothing is put at the head of the list here: a switch changes what is
+    /// *in* the column, not the order of what is there, and the game the
+    /// cursor is on is still the game under it — unless the switch took that
+    /// game away, in which case the rows that arrive carry the cursor to the
+    /// nearest row that is still there. See [`Self::shelve_games`].
+    fn flip_the_grouping(&mut self, which: menu::GroupingSwitch) {
+        let mut showing = settings::grouping();
+        match which {
+            menu::GroupingSwitch::Uninstalled => showing.uninstalled = !showing.uninstalled,
+            menu::GroupingSwitch::UngroupedAgain => {
+                showing.ungrouped_again = !showing.ungrouped_again
+            }
+            menu::GroupingSwitch::UninstalledInGroups => {
+                showing.uninstalled_in_groups = !showing.uninstalled_in_groups
+            }
+        }
+        settings::remember_grouping(showing);
+        tracing::info!(?which, "the groups show something else");
+        self.shelve_games(self.steam.rows());
         self.needs_redraw = true;
     }
 
@@ -43091,6 +43175,16 @@ fn steam_game_menu_rows(game: &apps::Game) -> Vec<menu::Entry> {
             .glyph(icons::SORT)
             .group(1),
     );
+    // And how the column is arranged, which is the other half of the same
+    // question the Sort row asks: what is in the list, and in what shape.
+    rows.push(
+        menu::Entry::new(
+            menu::Command::SteamGrouping,
+            crate::i18n::text("shell-grouping"),
+        )
+        .glyph(icons::FILE_FOLDER)
+        .group(1),
+    );
     rows.push(menu::Entry::new(menu::Command::Dismiss, crate::i18n::text("shell-cancel")).group(1));
     rows
 }
@@ -43983,6 +44077,67 @@ fn steam_sort_rows(
     library_sort_rows(now, knows, menu::Command::SteamSortBy)
 }
 
+/// The Grouping list: the four arrangements, then the switches, then the way
+/// out.
+///
+/// Descended into from the game menu like the Sort list above it, and built
+/// here for the same reason: it is a list of answers to one question, and the
+/// question is about the column rather than about the game under the cursor.
+/// The switches are greyed while the arrangement is [`Mode::Classic`], which
+/// is the arrangement with no groups at all for them to be about.
+fn grouping_rows(showing: crate::groups::Showing) -> Vec<menu::Entry> {
+    let chosen = |row: menu::Entry, on: bool| match on {
+        true => row.glyph(icons::CHOSEN),
+        false => row,
+    };
+    let mut rows: Vec<menu::Entry> = [
+        crate::groups::Mode::Classic,
+        crate::groups::Mode::Simple,
+        crate::groups::Mode::Compact,
+        crate::groups::Mode::Mixed,
+    ]
+    .into_iter()
+    .map(|mode| {
+        chosen(
+            menu::Entry::new(
+                menu::Command::SteamGroupingMode(mode),
+                crate::i18n::text(mode.said()),
+            ),
+            mode == showing.mode,
+        )
+    })
+    .collect();
+    for (which, said, on) in [
+        (
+            menu::GroupingSwitch::Uninstalled,
+            "settings-grouping-show-uninstalled",
+            showing.uninstalled,
+        ),
+        (
+            menu::GroupingSwitch::UngroupedAgain,
+            "settings-grouping-ungrouped-again",
+            showing.ungrouped_again,
+        ),
+        (
+            menu::GroupingSwitch::UninstalledInGroups,
+            "settings-grouping-uninstalled-in-groups",
+            showing.uninstalled_in_groups,
+        ),
+    ] {
+        let row = chosen(
+            menu::Entry::new(menu::Command::SteamGroupingSwitch(which), crate::i18n::text(said)),
+            on,
+        );
+        let row = match showing.mode {
+            crate::groups::Mode::Classic => row.disabled(),
+            _ => row,
+        };
+        rows.push(row);
+    }
+    rows.push(menu::Entry::new(menu::Command::Dismiss, crate::i18n::text("shell-cancel")).group(1));
+    rows
+}
+
 /// The orders a library of games can be listed in, as the rows of a Sort list
 /// whose presses are `by` — Steam's column's, and the Epic Games column's,
 /// which offers the same eight over its own facts.
@@ -44393,7 +44548,7 @@ mod steam_game_menu_tests {
         quiet.updating = true;
         assert_eq!(
             labels(&quiet),
-            vec!["Compatibility", "Resolution", "Sort", "Cancel"],
+            vec!["Compatibility", "Resolution", "Sort", "Grouping", "Cancel"],
             "the menu offered what the row a finger's width away refused"
         );
 
@@ -44433,7 +44588,7 @@ mod steam_game_menu_tests {
             // no standing can take it away.
             let wanted: Vec<String> = expected
                 .into_iter()
-                .chain(["Resolution", "Sort", "Cancel"])
+                .chain(["Resolution", "Sort", "Grouping", "Cancel"])
                 .map(String::from)
                 .collect();
             assert_eq!(labels(&doing(standing, true)), wanted, "for {standing:?}");
@@ -44450,11 +44605,11 @@ mod steam_game_menu_tests {
     fn without_a_client_there_is_nothing_to_do_to_the_game() {
         assert_eq!(
             labels(&game(true, false)),
-            vec!["Resolution", "Sort", "Cancel"]
+            vec!["Resolution", "Sort", "Grouping", "Cancel"]
         );
         assert_eq!(
             labels(&game(false, false)),
-            vec!["Resolution", "Sort", "Cancel"]
+            vec!["Resolution", "Sort", "Grouping", "Cancel"]
         );
     }
 
@@ -44472,6 +44627,7 @@ mod steam_game_menu_tests {
                 "Uninstall",
                 "Resolution",
                 "Sort",
+                "Grouping",
                 "Cancel"
             ]
         );
@@ -44481,7 +44637,7 @@ mod steam_game_menu_tests {
         // is not on the machine too.
         assert_eq!(
             labels(&game(false, true)),
-            vec!["Install", "Compatibility", "Resolution", "Sort", "Cancel"]
+            vec!["Install", "Compatibility", "Resolution", "Sort", "Grouping", "Cancel"]
         );
     }
 
@@ -45470,7 +45626,7 @@ mod steam_game_menu_tests {
         // always was: a row that could only refuse is worse than no row.
         let mut none = doing(lxb_steam::library::Standing::Updating, false);
         none.waiting_for_steam = true;
-        assert_eq!(labels(&none), vec!["Resolution", "Sort", "Cancel"]);
+        assert_eq!(labels(&none), vec!["Resolution", "Sort", "Grouping", "Cancel"]);
 
         // A game Steam is actually updating is not offered it.
         let updating = doing(lxb_steam::library::Standing::Updating, true);
@@ -49539,6 +49695,17 @@ fn at_the_file_panel(action: Action, keysym: Keysym) -> Action {
         Action::Launch if matches!(keysym, Keysym::Return | Keysym::KP_Enter) => Action::Submit,
         other => other,
     }
+}
+
+/// One `name:1:2` group of `--debug-steam-collections`.
+fn parse_debug_group(raw: &str) -> Result<(String, Vec<u32>), String> {
+    let mut parts = raw.split(':');
+    let name = parts.next().unwrap_or_default().trim().to_string();
+    if name.is_empty() {
+        return Err(format!("expected `name:1:2`, got {raw:?}"));
+    }
+    let ids: Vec<u32> = parts.filter_map(|id| id.trim().parse().ok()).collect();
+    Ok((name, ids))
 }
 
 /// Parse one `seconds:action` pair of `--debug-actions`.

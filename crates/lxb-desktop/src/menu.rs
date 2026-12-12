@@ -999,6 +999,12 @@ pub enum Command {
     /// is the question having two names already answers.
     SteamSort,
     SteamSortBy(lxb_steam::library::Sort),
+    /// The Grouping list: which arrangement the Games column is in, and what
+    /// the groups under it show. Descends like Sort, and for the same reason —
+    /// it is a list of answers to one question about the column.
+    SteamGrouping,
+    SteamGroupingMode(crate::groups::Mode),
+    SteamGroupingSwitch(GroupingSwitch),
     /// The same game orders applied only to the Trophies library.
     RetroAchievementsConfigure,
     RetroAchievementsBack,
@@ -3327,4 +3333,18 @@ mod tests {
             "the same button press should always leave it in the same place"
         );
     }
+}
+
+/// One of the grouping switches, as a row of the Grouping list. See
+/// [`crate::groups::Showing`], which is what they mean.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GroupingSwitch {
+    /// Show games that are not on the disk at all.
+    Uninstalled,
+    /// Repeat the games in no group under a heading of their own, under the
+    /// groups they are not in.
+    UngroupedAgain,
+    /// Show games that are not on the disk under their groups too, which is
+    /// the other direction of the same question.
+    UninstalledInGroups,
 }

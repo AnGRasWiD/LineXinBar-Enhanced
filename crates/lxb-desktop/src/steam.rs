@@ -150,6 +150,10 @@ pub struct Steam {
     /// each half by name. What order it goes on the *bar* in is `sort`, and
     /// [`Steam::rows`] is where the two meet.
     games: Vec<Game>,
+    /// The client's own collections — the groups a library is listed in. Read
+    /// off the disk by the worker and delivered whole, like the library above;
+    /// see [`lxb_steam::Event::Collections`].
+    collections: Vec<lxb_steam::collections::Collection>,
     trophies: crate::trophies::Trophies,
     /// What order the user asked for the column in, which is what the settings
     /// file remembered from last time until they ask for another.
@@ -1151,6 +1155,9 @@ pub struct Changed {
     pub trophies: bool,
     /// The library is different, so the column has to be rebuilt.
     pub library: bool,
+    /// The groups are different, which is the column too: the sections a
+    /// library is drawn in come from them. See [`crate::groups`].
+    pub collections: bool,
     /// What the panel should say is different, so it has to be redrawn — or
     /// raised, or taken away.
     pub panel: bool,
@@ -1299,6 +1306,7 @@ impl Changed {
         let Changed {
             trophies,
             library,
+            collections,
             panel,
             account,
             installed,
@@ -1324,6 +1332,7 @@ impl Changed {
         } = one;
         self.trophies |= trophies;
         self.library |= library;
+        self.collections |= collections;
         self.panel |= panel;
         self.account |= account;
         self.reach |= reach;
@@ -1493,6 +1502,7 @@ impl Steam {
             account: None,
             steam_id: None,
             games: Vec::new(),
+            collections: Vec::new(),
             trophies: crate::trophies::Trophies::new(),
             // Whatever the file said, which is nothing on a machine where
             // nobody has chosen. Read here rather than when the first library
@@ -1544,6 +1554,7 @@ impl Steam {
             account: None,
             steam_id: None,
             games: Vec::new(),
+            collections: Vec::new(),
             trophies: crate::trophies::Trophies::new(),
             sort: crate::settings::steam_sort().unwrap_or_default(),
             search: String::new(),
@@ -1585,6 +1596,26 @@ impl Steam {
     /// client's windows are the shell's to keep off the screen.
     pub fn driving(&self) -> bool {
         self.driving
+    }
+
+    /// Pretend the client's own collections are these —
+    /// `--debug-steam-collections`, for looking at the arrangement.
+    ///
+    /// The groups come off the disk, so a session with no Steam has none and
+    /// there is nothing to screenshot. See `Cli::debug_steam_collections`.
+    pub fn invent_groups(&mut self, groups: &[(String, Vec<u32>)]) {
+        self.collections = groups
+            .iter()
+            .enumerate()
+            .map(|(index, (name, added))| lxb_steam::collections::Collection {
+                id: format!("uc-debug{index:04}"),
+                name: name.clone(),
+                added: added.clone(),
+                removed: Vec::new(),
+                dynamic: false,
+            })
+            .collect();
+        tracing::info!(groups = groups.len(), "inventing the client's groups");
     }
 
     /// Pretend an account is signed in and owns these games.
@@ -3343,6 +3374,10 @@ impl Steam {
                 self.watched_launches.clear();
                 self.client.stop_watching_every_launch();
             }
+            Event::Collections(collections) => {
+                changed.collections |= self.collections != collections;
+                self.collections = collections;
+            }
             Event::Library(games) => {
                 changed.library |= self.games != games;
                 self.trophies.library(&games);
@@ -3464,8 +3499,90 @@ impl Steam {
         if self.sort != lxb_steam::library::Sort::default() {
             listing.sort_by(|a, b| self.sort.compare(a, b));
         }
-        rows.extend(listing.into_iter().map(|game| self.row(game)));
+        // And the groups, where the session is grouped at all. The arrangement
+        // is [`crate::groups`]'s — which stretch of games comes first, and what
+        // is under which heading — and what happens here is turning its
+        // sections into rows: a heading, then the games under it in the order
+        // the user asked the column to be in.
+        let showing = crate::settings::grouping();
+        // A search is flat whatever the arrangement: what was asked for is
+        // what was found, in the library's own order, and a heading over
+        // three matching games would be a row about the list rather than
+        // about the search. The same rule the index is on — it is not
+        // reordered for the arrangement either, because what a letter is
+        // asked is still "which of these can I play".
+        let searching = lxb_steam::library::sought(&self.search).is_some();
+        if showing.mode == crate::groups::Mode::Classic || searching {
+            rows.extend(listing.into_iter().map(|game| self.row(game)));
+            return rows;
+        }
+        // Looked up rather than searched: a library of a few hundred games is
+        // a few hundred sections' worth of lookups, and a `find` per game
+        // would be the square of that.
+        let by_id: BTreeMap<u32, &Game> = listing
+            .iter()
+            .map(|game| (game.app_id, *game))
+            .collect();
+        for section in crate::groups::sections(&listing, &self.collections, showing) {
+            if let Some(heading) = self.group_row(&section, &by_id) {
+                rows.push(heading);
+            }
+            for app_id in &section.games {
+                if let Some(game) = by_id.get(app_id) {
+                    rows.push(self.row(game));
+                }
+            }
+        }
         rows
+    }
+
+    /// One section of a grouped column, as its heading row.
+    ///
+    /// `None` for the bare stretch at the top, which is the games themselves
+    /// and no heading at all — that is what a library looked like before any
+    /// of this existed, and it is what the groups are drawn under.
+    ///
+    /// The heading's picture is a collage of up to four of the games in it,
+    /// each with whether it is on the disk: a group whose games are all
+    /// missing is drawn colourless, and one with something playable in it is
+    /// not. See [`crate::groups::Heading`], which says which games a heading
+    /// may draw.
+    fn group_row(
+        &self,
+        section: &crate::groups::Section,
+        games: &BTreeMap<u32, &Game>,
+    ) -> Option<crate::apps::Entry> {
+        let (title, id) = match &section.heading {
+            crate::groups::Heading::None => return None,
+            crate::groups::Heading::Collection { id, name, .. } => {
+                (name.clone(), Some(id.clone()))
+            }
+            crate::groups::Heading::InstalledUngrouped => (
+                crate::i18n::text("groups-installed-ungrouped").to_string(),
+                None,
+            ),
+            crate::groups::Heading::Uninstalled => {
+                (crate::i18n::text("groups-uninstalled").to_string(), None)
+            }
+        };
+        let cover: Vec<(u32, bool)> = match &section.heading {
+            crate::groups::Heading::Collection { cover, .. } => cover.clone(),
+            _ => section.games.clone(),
+        }
+        .into_iter()
+        .take(4)
+        .map(|app_id| {
+            let installed = games.get(&app_id).is_some_and(|game| game.installed);
+            (app_id, installed)
+        })
+        .collect();
+        Some(crate::apps::Entry::Group(crate::apps::Group {
+            title,
+            note: crate::message!("count-games", "count" => section.games.len()),
+            id,
+            cover,
+            depth: section.depth,
+        }))
     }
 
     /// Every game of the account as a row of the column, in the library's own
@@ -7012,8 +7129,14 @@ mod tests {
         // [`Steam::alphabetical`].
         let note = |steam: &Steam| {
             let rows = steam.rows();
-            match &rows[crate::apps::head_rows(&rows)] {
-                crate::apps::Entry::Game(game) => (game.note.clone(), game.progress),
+            // The first *game* under the head rows, which is not the same as
+            // the first row: the column is grouped, and a game that is not on
+            // the disk stands under the heading that says so.
+            match rows[crate::apps::head_rows(&rows)..]
+                .iter()
+                .find(|entry| entry.game().is_some())
+            {
+                Some(crate::apps::Entry::Game(game)) => (game.note.clone(), game.progress),
                 _ => panic!("that is not a game row"),
             }
         };
@@ -8234,8 +8357,9 @@ mod tests {
                 .iter()
                 .map(crate::apps::Entry::title)
                 .collect::<Vec<_>>(),
-            ["Zenith", "Aeonic"],
-            "and everything under them is a game, in the column's own order"
+            ["Zenith", "Not installed", "Aeonic"],
+            "and everything under them is a game, in the column's own order — \
+             under the heading the games that are not on the disk stand under"
         );
     }
 
@@ -8395,7 +8519,10 @@ mod tests {
         let rows = steam.rows();
         let letters = rows[1].entries().expect("the index opens onto letters");
         let inside = letters[0].entries().expect("a letter holds games");
-        let column = rows[2].game().expect("the column is games");
+        let column = rows[2..]
+            .iter()
+            .find_map(crate::apps::Entry::game)
+            .expect("the column is games, under whatever heading");
         let indexed = inside[0].game().expect("and so is a letter");
 
         assert_eq!(column.app_id, indexed.app_id);

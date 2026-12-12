@@ -2583,6 +2583,19 @@ pub fn set_show_hidden(on: bool) -> bool {
 /// setting, changed the accent and wrote the file back would otherwise silently
 /// throw the user's choice away.
 static STEAM_SORT: Mutex<Option<String>> = Mutex::new(None);
+/// How the Games column is arranged — the groups, and what they show.
+///
+/// Session-wide like [`STEAM_SORT`] and held for its reason: the column is
+/// rebuilt whenever the library changes, and an arrangement read from the
+/// file on every rebuild would be a file read per rebuild. The switches
+/// themselves are [`crate::groups::Showing`], which is where they mean
+/// something; the file holds their answers, as keys and booleans.
+static GROUPING: Mutex<crate::groups::Showing> = Mutex::new(crate::groups::Showing {
+    mode: crate::groups::Mode::Mixed,
+    uninstalled: true,
+    ungrouped_again: true,
+    uninstalled_in_groups: false,
+});
 static TROPHIES_SORT: Mutex<Option<String>> = Mutex::new(None);
 
 pub fn remember_trophies_sort(sort: crate::trophies::Sort) {
@@ -2596,6 +2609,17 @@ pub fn trophies_sort() -> Option<crate::trophies::Sort> {
         .unwrap()
         .as_deref()
         .and_then(crate::trophies::Sort::from_key)
+}
+
+/// How the Games column is arranged, as the session has it.
+pub fn grouping() -> crate::groups::Showing {
+    *GROUPING.lock().unwrap_or_else(|err| err.into_inner())
+}
+
+/// Write down an arrangement the user has just chosen.
+pub fn remember_grouping(showing: crate::groups::Showing) {
+    *GROUPING.lock().unwrap_or_else(|err| err.into_inner()) = showing;
+    save(&stored());
 }
 
 /// Write down that the Steam column is listed in this order from now on.
@@ -13332,6 +13356,9 @@ fn adopt(stored: Stored) {
     *MEDIA_SORT.lock().unwrap() = stored.media_sort;
     *STEAM_LAUNCH_OPTION.lock().unwrap() = stored.steam_launch_option;
     *STEAM_SORT.lock().unwrap() = stored.steam_sort;
+    if let Some(grouping) = stored.grouping {
+        *GROUPING.lock().unwrap_or_else(|err| err.into_inner()) = grouping.showing();
+    }
     *TROPHIES_SORT.lock().unwrap() = stored.trophies_sort;
     *EPIC_SORT.lock().unwrap() = stored.epic_sort;
     *WINDOWS_SORT.lock().unwrap() = stored.windows_sort;
@@ -13785,6 +13812,49 @@ fn adopt(stored: Stored) {
     }
 }
 
+/// The grouping switches as the settings file holds them: the arrangement's
+/// name, and one answer per switch. `Option` per field so that a file written
+/// by a later version — or by hand — keeps the default for anything it does
+/// not say, which is the arrangement as it was described.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct StoredGrouping {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    uninstalled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ungrouped_again: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    uninstalled_in_groups: Option<bool>,
+}
+
+impl StoredGrouping {
+    fn of(showing: crate::groups::Showing) -> StoredGrouping {
+        StoredGrouping {
+            mode: Some(showing.mode.key().to_string()),
+            uninstalled: Some(showing.uninstalled),
+            ungrouped_again: Some(showing.ungrouped_again),
+            uninstalled_in_groups: Some(showing.uninstalled_in_groups),
+        }
+    }
+
+    fn showing(&self) -> crate::groups::Showing {
+        let default = crate::groups::Showing::default();
+        crate::groups::Showing {
+            mode: self
+                .mode
+                .as_deref()
+                .and_then(crate::groups::Mode::from_key)
+                .unwrap_or(default.mode),
+            uninstalled: self.uninstalled.unwrap_or(default.uninstalled),
+            ungrouped_again: self.ungrouped_again.unwrap_or(default.ungrouped_again),
+            uninstalled_in_groups: self
+                .uninstalled_in_groups
+                .unwrap_or(default.uninstalled_in_groups),
+        }
+    }
+}
+
 /// The file, as it is written.
 ///
 /// Every field optional, because a file that has been hand-edited down to one
@@ -14031,6 +14101,9 @@ struct Stored {
     /// header inside that table, so a bare key declared below them would be
     /// written into `[media-sort]` and read back as a shelf.
     steam_sort: Option<String>,
+    /// How the Games column is arranged, above the TOML tables for the same
+    /// reason [`Stored::steam_sort`] is: one answer for the one library.
+    grouping: Option<StoredGrouping>,
     /// Trophies has an independent game order, also above the TOML tables.
     trophies_sort: Option<String>,
     /// The Epic Games column's order and Settings > Games > Epic Games' three
@@ -14363,6 +14436,7 @@ fn stored() -> Stored {
         media_sort: MEDIA_SORT.lock().unwrap().clone(),
         steam_launch_option: STEAM_LAUNCH_OPTION.lock().unwrap().clone(),
         steam_sort: STEAM_SORT.lock().unwrap().clone(),
+        grouping: Some(StoredGrouping::of(grouping())),
         trophies_sort: TROPHIES_SORT.lock().unwrap().clone(),
         epic_sort: EPIC_SORT.lock().unwrap().clone(),
         windows_sort: WINDOWS_SORT.lock().unwrap().clone(),
