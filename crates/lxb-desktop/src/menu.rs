@@ -1005,6 +1005,10 @@ pub enum Command {
     SteamGrouping,
     SteamGroupingMode(crate::groups::Mode),
     SteamGroupingSwitch(GroupingSwitch),
+    /// Choose one of the four interface variants — the first run's question,
+    /// whose answers are buttons rather than rows of Settings. See
+    /// [`crate::settings::Variant`].
+    Variant(crate::settings::Variant),
     /// The groups this one game is in, as a list to tick through. The game
     /// travels with the command because a row knows nothing but its own
     /// command, and the panel is about one game.

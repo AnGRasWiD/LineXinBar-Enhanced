@@ -80,6 +80,11 @@ pub enum Setting {
     Update(UpdateValue),
     /// Set the accent to the palette of this name — one of [`theme::ACCENTS`].
     Accent(&'static str),
+    /// Choose one of the four interface variants — see [`Variant`], which is
+    /// a preset of settings that already exist rather than a screen of its
+    /// own. Asked for on the first run, and changeable from Settings >
+    /// Appearance afterwards.
+    Variant(Variant),
     /// Draw one half of the shell — the wallpaper, or every mark it makes — in
     /// the material of this name, one of [`lxb_protocol::wallpaper::STYLES`].
     ///
@@ -1926,6 +1931,109 @@ static HEROIC_STORES_TOGETHER: Mutex<bool> = Mutex::new(false);
 /// Whether to show Heroic's launchers as one row or three.
 pub fn heroic_stores_together() -> bool {
     *HEROIC_STORES_TOGETHER.lock().unwrap()
+}
+
+/// The interface variant this session runs — the choice the first run asks
+/// for, and Settings > Appearance can change later.
+///
+/// **A preset, not a second interface.** Every one of the four is spelled out
+/// of settings the shell already has: whether groups are drawn at all (see
+/// [`grouping`]), and whether the machine is spared the decorations (see
+/// [`low_end`]). That is what makes them four *looks* of one shell rather
+/// than four shells to keep in step — and why the choice can be changed at
+/// any time without anything being rebuilt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Variant {
+    /// Everything this fork has: groups, and every animation.
+    Enhanced,
+    /// The arrangement the original LineXinBar had: one flat column, no
+    /// groups, and the animations as they were.
+    Classic,
+    /// For a machine that cannot afford the decorations: no groups, and the
+    /// animations spared.
+    Light,
+    /// The conveniences without the decorations: groups, and few animations.
+    LightEnhanced,
+}
+
+impl Variant {
+    /// Every variant, in the order the first run and the settings row offer
+    /// them: the recommended one first.
+    pub const CHOICES: [Variant; 4] = [
+        Variant::Enhanced,
+        Variant::LightEnhanced,
+        Variant::Light,
+        Variant::Classic,
+    ];
+
+    /// What the settings file calls it.
+    pub fn key(self) -> &'static str {
+        match self {
+            Variant::Enhanced => "enhanced",
+            Variant::Classic => "classic",
+            Variant::Light => "light",
+            Variant::LightEnhanced => "light-enhanced",
+        }
+    }
+
+    /// The variant a settings file names, where it names one this shell has.
+    pub fn of(key: &str) -> Option<Variant> {
+        Variant::CHOICES.into_iter().find(|one| one.key() == key)
+    }
+
+    /// What the row is called.
+    pub fn said(self) -> &'static str {
+        match self {
+            Variant::Enhanced => "variant-enhanced",
+            Variant::Classic => "variant-classic",
+            Variant::Light => "variant-light",
+            Variant::LightEnhanced => "variant-light-enhanced",
+        }
+    }
+
+    /// The line under it: what choosing this one changes.
+    pub fn note(self) -> &'static str {
+        match self {
+            Variant::Enhanced => "variant-enhanced-note",
+            Variant::Classic => "variant-classic-note",
+            Variant::Light => "variant-light-note",
+            Variant::LightEnhanced => "variant-light-enhanced-note",
+        }
+    }
+
+    /// Put it into force: the two settings it is made of.
+    pub fn apply(self) {
+        *LOW_END.lock().unwrap() =
+            Some(matches!(self, Variant::Light | Variant::LightEnhanced));
+        // The two without groups are the flat arrangement, and stay there
+        // until somebody asks for groups again — from the game menu's
+        // Grouping list, which is one press away and not hidden by this.
+        if matches!(self, Variant::Classic | Variant::Light) {
+            let mut showing = grouping();
+            showing.mode = crate::groups::Mode::Classic;
+            remember_grouping(showing);
+        }
+    }
+}
+
+/// The variant in force. Enhanced — this fork's own — for a machine nobody
+/// has asked.
+static VARIANT: Mutex<Option<Variant>> = Mutex::new(None);
+
+/// The variant this session runs.
+pub fn variant() -> Variant {
+    VARIANT.lock().unwrap().unwrap_or(Variant::Enhanced)
+}
+
+/// Whether the first run has already asked. False only while the settings
+/// file has never been written: the question is for the first frame of a
+/// session that has no answer yet, and a file — even one that says nothing
+/// about the variant — is an answer.
+static FIRST_RUN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether this session is the first one on this machine.
+pub fn first_run() -> bool {
+    FIRST_RUN.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// The order the Windows Apps column is listed in. Three names of its own
@@ -4158,7 +4266,30 @@ fn appearance() -> Entry {
         crate::i18n::text("shell-appearance"),
         crate::i18n::text("shell-how-the-shell-looks"),
         icons::SETTING_APPEARANCE,
-        vec![accent_colour(), theme_row()],
+        vec![variant_row(), accent_colour(), theme_row()],
+    )
+}
+
+/// Which of the four interface variants this session runs — see [`Variant`],
+/// and the first run, which asks the same question of a machine that has
+/// never answered it.
+fn variant_row() -> Entry {
+    let showing = variant();
+    folder(
+        crate::i18n::text("variant-title"),
+        crate::i18n::text(showing.note()),
+        icons::SETTING_APPEARANCE,
+        Variant::CHOICES
+            .into_iter()
+            .map(|variant| {
+                value(
+                    crate::i18n::text(variant.said()),
+                    Some(crate::i18n::text(variant.note())),
+                    variant == showing,
+                    Setting::Variant(variant),
+                )
+            })
+            .collect(),
     )
 }
 
@@ -12072,6 +12203,9 @@ pub fn preview(setting: Option<Setting>) {
             // walking past On would take the wallpaper's motion away under
             // somebody reading a list of two.
             | Setting::LowEnd(_)
+            // Nor the variant, which is the low-end mode and the arrangement
+            // in one press: walking past one would change the whole frame.
+            | Setting::Variant(_)
             // Nor a Steam row, and the two below it could not preview if they
             // wanted to: what they change is what happens the next time the
             // session starts and the next time a game ends. The integration
@@ -12585,6 +12719,13 @@ fn apply_with(setting: Setting, persist: impl FnOnce(&Stored)) -> bool {
             *LOW_END.lock().unwrap() = Some(on);
             tracing::info!(on, "low-end hardware mode");
         }
+        // The variant puts the two settings it is made of into force, and the
+        // shell redraws the bar and the column from them. See [`Variant::apply`].
+        Setting::Variant(variant) => {
+            *VARIANT.lock().unwrap() = Some(variant);
+            variant.apply();
+            tracing::info!(variant = variant.key(), "the interface variant");
+        }
         // The daemon's to remember, as a network is NetworkManager's: the row
         // is marked when it says the mode has changed. See [`Setting::Power`].
         Setting::Power(PowerValue::Profile(name)) => {
@@ -13066,6 +13207,12 @@ fn apply_with(setting: Setting, persist: impl FnOnce(&Stored)) -> bool {
 pub fn load() {
     load_from(settings_path().as_deref(), |path| {
         let read = std::fs::read_to_string(path);
+        // A file that is not there is the first run of this shell on this
+        // machine, and the one frame that asks which interface it wants. See
+        // [`Variant`] and `Shell::ask_the_ui_variant`.
+        if read.is_err() {
+            FIRST_RUN.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         // What the shell now knows the file to say, so that reading it again
         // later can tell a change from the same text. See [`KNOWN`].
         if let Ok(text) = &read {
@@ -13419,6 +13566,9 @@ fn adopt(stored: Stored) {
     }
     if let Some(together) = stored.heroic_stores_together {
         *HEROIC_STORES_TOGETHER.lock().unwrap() = together;
+    }
+    if let Some(key) = stored.ui_variant.as_deref().and_then(Variant::of) {
+        *VARIANT.lock().unwrap() = Some(key);
     }
     if let Some(on) = stored.epic_after_a_game {
         *EPIC_AFTER_A_GAME.lock().unwrap() = on;
@@ -14169,6 +14319,10 @@ struct Stored {
     /// Whether Heroic's stores are three rows or one. See
     /// [`heroic_stores_together`].
     heroic_stores_together: Option<bool>,
+    /// The interface variant this session runs — see [`Variant`]. Absent in
+    /// every file written before the first run asked, and in one where the
+    /// question was answered by writing the key itself.
+    ui_variant: Option<String>,
     /// Whether this shell drives each of the other three optional packages —
     /// Settings > Games > RetroArch, PlayStation 3 and Windows Apps, each
     /// page's Integration switch. On unless the key says false, including for
@@ -14497,6 +14651,7 @@ fn stored() -> Stored {
         windows_sort: WINDOWS_SORT.lock().unwrap().clone(),
         epic_integration: Some(*EPIC_INTEGRATION.lock().unwrap()),
         heroic_stores_together: Some(*HEROIC_STORES_TOGETHER.lock().unwrap()),
+        ui_variant: Some(variant().key().to_string()),
         epic_at_startup: Some(*EPIC_AT_STARTUP.lock().unwrap()),
         epic_after_a_game: Some(*EPIC_AFTER_A_GAME.lock().unwrap()),
         retroarch_integration: Some(*RETROARCH_INTEGRATION.lock().unwrap()),
@@ -16929,7 +17084,7 @@ mod tests {
         let _held = WALLPAPER.lock().unwrap_or_else(|held| held.into_inner());
         let _put_back = WallpaperRestore::taken();
         let halves = || {
-            appearance_page()[1]
+            appearance_page()[2]
                 .entries()
                 .expect("Theme opens onto its two halves")
                 .to_vec()
@@ -17091,7 +17246,7 @@ mod tests {
         theme::set_particles(true);
 
         let row = || {
-            appearance_page()[1]
+            appearance_page()[2]
                 .entries()
                 .expect("Theme opens onto its rows")[2]
                 .clone()
@@ -17191,7 +17346,7 @@ mod tests {
         let _held = WALLPAPER.lock().unwrap_or_else(|held| held.into_inner());
         let _put_back = WallpaperRestore::taken();
         let rows = || {
-            appearance_page()[1].entries().expect("the two halves")[0]
+            appearance_page()[2].entries().expect("the two halves")[0]
                 .entries()
                 .expect("the wallpaper's values")
                 .to_vec()
@@ -17242,7 +17397,7 @@ mod tests {
 
         // The marks are never asked this question: there is nothing a
         // photograph could mean about the shape of an icon.
-        let icons = appearance_page()[1].entries().expect("the two halves")[1]
+        let icons = appearance_page()[2].entries().expect("the two halves")[1]
             .entries()
             .expect("the marks' values")
             .to_vec();
@@ -17839,7 +17994,7 @@ mod tests {
                 !power_titles(&power_rows()).contains(&"Battery percentage".to_string()),
                 "a machine with no battery is offered a battery setting",
             );
-            assert_eq!(appearance_titles(), ["Accent colour", "Theme"]);
+            assert_eq!(appearance_titles(), ["Interface", "Accent colour", "Theme"]);
         });
 
         with_battery(
@@ -17862,7 +18017,7 @@ mod tests {
                 );
                 assert_eq!(
                     appearance_titles(),
-                    ["Accent colour", "Theme"],
+                    ["Interface", "Accent colour", "Theme"],
                     "and it is no longer on the page about how the shell looks",
                 );
             },
