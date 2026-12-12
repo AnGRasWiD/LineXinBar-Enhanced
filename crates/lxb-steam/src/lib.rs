@@ -1405,6 +1405,18 @@ impl Steam {
         self.client_at.as_ref()
     }
 
+    /// Pretend a client is installed at `where_it_is`.
+    ///
+    /// **Debug only** — `--debug-steam-library` — and the one part of the
+    /// fixture the disk could not answer for: a session with an invented
+    /// library is [`Self::settled`], so it never looks, `client_at` stayed
+    /// `None`, and a press on the invented account's row offered to *install*
+    /// Steam instead of opening the column the fixture exists for. Nothing is
+    /// started and nothing is asked; only this value moves.
+    pub fn pretend_a_client_at(&mut self, where_it_is: client::Where) {
+        self.client_at = Some(where_it_is);
+    }
+
     /// Whether a Steam client is running on this machine right now.
     ///
     /// Asked because a manifest is a record of what Valve's client *was* doing
@@ -5830,6 +5842,24 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+
+    /// A settled session is a machine with no client, and the fixture can say
+    /// otherwise without pretending the disk agrees.
+    ///
+    /// Which is the whole of what the debug call is for: `--debug-steam-library`
+    /// settles the session, and a settled session's `client_at` is `None`, so
+    /// the invented account's row offered to install Steam rather than opening
+    /// the column the fixture exists for.
+    #[test]
+    fn a_settled_session_has_no_client_and_the_fixture_can_give_it_one() {
+        let mut steam = Steam::settled();
+        assert!(steam.client_at().is_none());
+        steam.pretend_a_client_at(client::Where::Native(PathBuf::from("steam")));
+        assert_eq!(
+            steam.client_at(),
+            Some(&client::Where::Native(PathBuf::from("steam")))
+        );
+    }
 
     /// Where a `steam:` URL goes, and the leg of it that was wrong.
     ///

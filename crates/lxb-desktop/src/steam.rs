@@ -1603,6 +1603,13 @@ impl Steam {
     ///
     /// The groups come off the disk, so a session with no Steam has none and
     /// there is nothing to screenshot. See `Cli::debug_steam_collections`.
+    ///
+    /// The ids are `uc-debug0000` and up, in the order the groups are given,
+    /// and they are deliberately the same on every run: an end-to-end run
+    /// that wants the *write* half as well — a game put into a group, on a
+    /// machine with no Steam — seeds a `cloud-storage-namespace-1.json`
+    /// carrying exactly these keys, and a fixture that numbered its groups
+    /// freshly each time would have nothing for that file to match.
     pub fn invent_groups(&mut self, groups: &[(String, Vec<u32>)]) {
         self.collections = groups
             .iter()
@@ -1633,6 +1640,15 @@ impl Steam {
             "--debug-steam-library: these rows are invented and nothing in them will start"
         );
         self.account = Some("a made-up account".to_string());
+        // And a client, without which the invented account is unreachable: a
+        // settled session has no `client_at`, so a press on its row offered to
+        // install Steam and the column could not be opened at all. Where it is
+        // is still the disk's answer; on a machine with none, a name that is
+        // not there is as good as any and the row goes on offering to set the
+        // client up.
+        self.client.pretend_a_client_at(lxb_steam::client::Where::find().unwrap_or_else(|| {
+            lxb_steam::client::Where::Native(std::path::PathBuf::from("steam"))
+        }));
         self.games = lxb_steam::library::sorted(
             games
                 .iter()
@@ -2907,8 +2923,44 @@ impl Steam {
     /// Whether there is a Valve client running at all, as of the last look.
     ///
     /// See [`Self::note_whether_a_client_is_running`], which is what looks.
+    /// The account's own number, where one is signed in. What the files that
+    /// belong to the account — its groups, its shortcuts — are filed under.
+    pub fn steam_id(&self) -> Option<u64> {
+        self.steam_id
+    }
+
+    /// The client's own groups, as the last look at the disk found them.
+    pub fn collections(&self) -> &[lxb_steam::collections::Collection] {
+        &self.collections
+    }
+
+    /// Look at the groups again, now, and answer whether they changed.
+    ///
+    /// For the one thing that changes them without the worker knowing: a group
+    /// this shell has just written itself. See [`crate::groups`] and
+    /// `Shell::set_group_membership`.
+    pub fn reread_collections(&mut self) -> bool {
+        let Some(root) = lxb_steam::backend::Backend::chosen()
+            .map(|backend| backend.root().to_path_buf())
+        else {
+            return false;
+        };
+        let found = lxb_steam::collections::collections_in(&root, self.steam_id);
+        let changed = self.collections != found;
+        self.collections = found;
+        changed
+    }
+
     pub fn a_client_is_running(&self) -> bool {
         self.client_running
+    }
+
+    /// Whether the shell is still watching for a client it asked to close to
+    /// go. False once it has gone, and false once the wait is over — which is
+    /// the whole difference between "not yet" and "not going to", and what
+    /// [`crate::Shell::sync_group_write`] reads before it says the second.
+    pub fn still_watching_for_the_client_to_go(&self) -> bool {
+        self.watching_the_client_go.is_some()
     }
 
     /// Whether that client is signed in to anybody, as of the last look.

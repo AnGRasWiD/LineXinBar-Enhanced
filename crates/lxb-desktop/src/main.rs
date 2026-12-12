@@ -1862,6 +1862,7 @@ fn main() -> anyhow::Result<()> {
         steam_game_was_on_screen: false,
         steam_game_gone_since: None,
         steam_after_the_game: None,
+        group_write_after_the_close: None,
         steam_woken_for: None,
         steam_unwanted_since: None,
         steam_asked_to_close: None,
@@ -2305,6 +2306,10 @@ fn main() -> anyhow::Result<()> {
         // the same shape of answer again: nothing announces it, so it is looked
         // at once a pass against what the compositor has already said.
         shell.sync_steam_sight(now);
+        // And whether the client a group write is waiting on has gone, which
+        // is looked at on the same terms and for the same reason: nothing
+        // announces it.
+        shell.sync_group_write();
         // And whether the client answered the Steam button with a Big Picture
         // of its own, which is looked for on the same terms: nothing announces
         // it but a window in a list the compositor has already sent.
@@ -5814,6 +5819,11 @@ struct Shell {
     /// their notes apart anyway, because what each is a note *about* is
     /// different: a press that is over, and a game that has ended.
     steam_after_the_game: Option<Becomes>,
+    /// The one group write waiting on a client going: the group's id, the
+    /// game, and which way. Written where the client was up and asked to
+    /// close, and taken by [`Shell::sync_group_write`] on the pass that finds
+    /// it gone. See [`Shell::set_group_membership`].
+    group_write_after_the_close: Option<(String, u32, bool)>,
     /// The game whose press started Valve's client, where a press did.
     ///
     /// `None` on a client this shell did not start for a press: one already
@@ -20357,6 +20367,7 @@ impl Shell {
                 | menu::Command::SteamCancelMove
                 | menu::Command::SteamRemoveLibraryNow
                 | menu::Command::SteamRunUnder { .. }
+                | menu::Command::SteamGroupMembership(..)
         ) && self.check_other_steam(move |shell| shell.carry_out(command, from))
         {
             return;
@@ -20975,6 +20986,11 @@ impl Shell {
             }
             menu::Command::SteamGroupingMode(mode) => self.group_steam_library(mode),
             menu::Command::SteamGroupingSwitch(which) => self.flip_the_grouping(which),
+            menu::Command::SteamAddToGroup(app_id) => self.offer_the_groups(app_id),
+            menu::Command::SteamGroupMembership(index, app_id, join) => {
+                self.set_group_membership(index, app_id, join)
+            }
+            menu::Command::SteamCloseForGroups => self.close_for_the_groups(),
             menu::Command::EpicSort => {
                 let entries = library_sort_rows(
                     self.heroic.sort(),
@@ -24029,6 +24045,202 @@ impl Shell {
     /// the same reason: the list is Valve's client's own answer and there is
     /// nowhere else to get it, so the press may have to wait and the panel
     /// says so until it lands. See [`Shell::steam_said_the_ways`].
+    /// The client's own groups, as the last look at the disk found them.
+    ///
+    /// Off the account's own file — see [`lxb_steam::collections`] — and empty
+    /// on a machine where no client has ever run for this account.
+    fn collections(&self) -> &[lxb_steam::collections::Collection] {
+        self.steam.collections()
+    }
+
+    /// The groups one game can be put into, as a list to tick through.
+    ///
+    /// A row is the whole of it: pressing one puts the game in that group, or
+    /// takes it out where it was in, and the tick moves under the press. The
+    /// client's own filters are not in the list — a filter has no list to
+    /// change, see [`lxb_steam::collections::Collection::editable`] — and
+    /// they are left out rather than offered greyed, because there is nothing
+    /// that could ever turn one on.
+    fn offer_the_groups(&mut self, app_id: u32) {
+        let rows = group_membership_rows(app_id, self.collections());
+        let title = self
+            .steam
+            .game(app_id)
+            .map(|game| menu::Title::new(game.name.clone()));
+        if !self.context_menu.descend(title, rows) {
+            return;
+        }
+        self.needs_redraw = true;
+    }
+
+    /// Put this game in a group, or take it out.
+    ///
+    /// Written only with the client stopped: it rewrites this file as its own
+    /// library changes, and a change it does not know about is a change it
+    /// will not keep. See the module note on [`lxb_steam::collections`]. A
+    /// client that is up is therefore not a failure but a step — it is asked
+    /// to close, and the write happens on the pass that finds it gone.
+    fn set_group_membership(&mut self, index: usize, app_id: u32, join: bool) {
+        let Some(group) = self.collections().get(index) else {
+            return;
+        };
+        if !group.editable() {
+            return;
+        }
+        let id = group.id.clone();
+        if self.steam.a_client_is_running() {
+            self.group_write_after_the_close = Some((id, app_id, join));
+            self.ask_to_close_for_the_groups();
+            return;
+        }
+        self.write_the_membership(&id, app_id, join);
+    }
+
+    /// The question a group write turns into where Valve's client is up.
+    fn ask_to_close_for_the_groups(&mut self) {
+        use crate::i18n::text;
+        let from = self.dialog_origin();
+        self.dialog.ask(
+            from,
+            Some(icons::STEAM.to_string()),
+            vec![
+                dialog::Line::Heading(text("steam-group-write-question").to_string()),
+                dialog::Line::Note(text("steam-group-write-why").to_string()),
+            ],
+            vec![
+                menu::Entry::new(
+                    menu::Command::SteamCloseForGroups,
+                    text("steam-group-write-close"),
+                ),
+                menu::Entry::new(menu::Command::Dismiss, text("shell-cancel")),
+            ],
+            0,
+        );
+        self.needs_redraw = true;
+    }
+
+    /// Ask Valve's client to close, and wait for it — the button above.
+    ///
+    /// The panel that follows has nothing to press, exactly as the shell's
+    /// other waits: the answer is the client going, which arrives on its own.
+    fn close_for_the_groups(&mut self) {
+        use crate::i18n::text;
+        self.steam.close_the_client();
+        let from = self.dialog_origin();
+        self.dialog.wait(
+            from,
+            Some(icons::STEAM.to_string()),
+            vec![
+                dialog::Line::Heading(text("steam-group-write-question").to_string()),
+                dialog::Line::Note(text("steam-group-write-waiting").to_string()),
+                dialog::Line::Waiting,
+            ],
+        );
+        self.needs_redraw = true;
+    }
+
+    /// The write a closed client was asked for, on the pass that finds it gone.
+    ///
+    /// Nothing announces a client going — [`steam::Steam::close_the_client`]
+    /// says why — so this is looked at once a pass, on the same terms the
+    /// sight of one of its windows is. Only while a write is waiting on it: a
+    /// shell with nothing pending asks nothing.
+    fn sync_group_write(&mut self) {
+        let Some((id, app_id, join)) = self.group_write_after_the_close.clone() else {
+            return;
+        };
+        if self.steam.a_client_is_running() {
+            // A client that was asked and is still here once the shell has
+            // stopped watching for it to go is a client that said no — the
+            // same answer the shell's own "leave Steam running" flow reads.
+            // Said rather than waited on: a waiting panel that never ends is
+            // a shell that has stopped answering.
+            if self.steam.how_the_close_went().is_some()
+                && !self.steam.still_watching_for_the_client_to_go()
+            {
+                self.group_write_after_the_close = None;
+                self.dialog.close();
+                self.say_steam_would_not(crate::i18n::text("steam-group-write-client-stayed"));
+            }
+            return;
+        }
+        self.group_write_after_the_close = None;
+        self.dialog.close();
+        self.write_the_membership(&id, app_id, join);
+    }
+
+    /// One change to the client's own groups, and what the shell does about it.
+    ///
+    /// The disk is the truth here and the worker's copy of it is a look that
+    /// was taken earlier, so the file is written and then read again — see
+    /// [`steam::Steam::reread_collections`] — rather than the shell deciding
+    /// for itself what it wrote. What comes out of the read is what the column
+    /// is built from, so a write the client would not keep is not a write the
+    /// column shows.
+    fn write_the_membership(&mut self, id: &str, app_id: u32, join: bool) {
+        use lxb_steam::collections::{self, Refused};
+        let outcome = match lxb_steam::backend::Backend::chosen() {
+            Some(backend) => {
+                let root = backend.root();
+                let steam_id = self.steam.steam_id();
+                if join {
+                    collections::add(root, steam_id, id, app_id)
+                } else {
+                    collections::remove(root, steam_id, id, app_id)
+                }
+            }
+            None => Err(Refused::NoFile),
+        };
+        match outcome {
+            Ok(()) => {
+                tracing::info!(group = id, app_id, join, "the client's groups were written");
+                self.steam.reread_collections();
+                let rows = self.steam.rows();
+                self.shelve_games(rows);
+                // The list under the press, rebuilt with the tick moved.
+                let rows = group_membership_rows(app_id, self.collections());
+                if self.context_menu.refresh(rows) {
+                    self.needs_redraw = true;
+                }
+            }
+            Err(refused) => {
+                tracing::warn!(
+                    group = id,
+                    app_id,
+                    ?refused,
+                    "the client's own files would not take the group write"
+                );
+                self.say_the_group_write_was_refused(refused);
+            }
+        }
+    }
+
+    /// The panel for a write the client's own files would not take.
+    ///
+    /// The shell's ordinary refusal panel, which already carries the shape of
+    /// this answer — Steam, the sentence, and the reason in its own words —
+    /// rather than a second one written to say the same thing about groups.
+    fn say_the_group_write_was_refused(&mut self, refused: lxb_steam::collections::Refused) {
+        use lxb_steam::collections::Refused;
+        let why = match refused {
+            Refused::NoFile => "steam-group-write-no-file",
+            Refused::ChangesWaiting => "steam-group-write-changes-waiting",
+            Refused::NoSuchCollection => "steam-group-write-no-such-group",
+            Refused::NotEditable => "steam-group-write-not-editable",
+            // Not reachable from a membership change — a group is named when
+            // it is made, not when a game joins it — and answered like the
+            // disk that would not take the write, which is the same silence
+            // about why.
+            Refused::Nameless | Refused::Io => "steam-group-write-io",
+        };
+        self.say_steam_would_not(crate::i18n::text(why));
+    }
+
+    /// The groups somebody made, each a row that puts the game in or takes it
+    /// out — ticked where it is already in it.
+    ///
+    /// The client's own filters are not in it: a filter has no list to change,
+    /// and a row that pretended otherwise would be a row that does nothing.
     fn offer_the_ways(&mut self, app_id: u32) {
         self.steam.ask_about_the_ways(app_id);
         let rows = steam_ways_rows(
@@ -32528,6 +32740,10 @@ impl Shell {
         settings::remember_grouping(showing);
         tracing::info!(arrangement = mode.key(), "listing the Steam library in groups");
         self.shelve_games(self.steam.rows());
+        // The switches below change with it: three of the four arrangements
+        // grey them, and the one that does not is the one just pressed.
+        let rows = grouping_rows(settings::grouping());
+        self.context_menu.refresh(rows);
         // At the head of the list, as a Sort is: the shape of the column has
         // changed, and the game the cursor happened to be on is somewhere
         // else in it now — which is exactly what somebody who has just asked
@@ -32567,6 +32783,14 @@ impl Shell {
         settings::remember_grouping(showing);
         tracing::info!(?which, "the groups show something else");
         self.shelve_games(self.steam.rows());
+        // The tick moves under the press, and the mode above may have just
+        // greyed or un-greyed these rows — both are the list it is drawn
+        // from, rebuilt from what has just been written down rather than
+        // asked for again.
+        let rows = grouping_rows(settings::grouping());
+        if self.context_menu.refresh(rows) {
+            self.needs_redraw = true;
+        }
         self.needs_redraw = true;
     }
 
@@ -33584,7 +33808,7 @@ impl Shell {
         let game = panel.cursor.current_entry(&self.lattice)?.game()?;
         let anchor = ui::launch_origin(panel.width as f32, panel.height as f32);
 
-        let rows = steam_game_menu_rows(game);
+        let rows = steam_game_menu_rows(game, self.steam.collections().len());
         Some((anchor, Some(game.name.clone()), rows))
     }
 
@@ -43013,7 +43237,48 @@ fn steam_service_menu_rows(
 /// is about the column, Cancel is about the menu, and neither has anything to
 /// ask Steam — which is why the shorter menu on a machine with no client is
 /// still worth raising.
-fn steam_game_menu_rows(game: &apps::Game) -> Vec<menu::Entry> {
+/// The groups somebody made, each a row that puts the game in or takes it out
+/// — ticked where it is already in it.
+///
+/// Free and taking the list rather than reading the shell, for the reason
+/// [`steam_game_menu_rows`] is: the tick is the whole of the behaviour and it
+/// is worth a test without a machine behind it.
+///
+/// The client's own filters are left out: a filter has no list to change, and
+/// a row that pretended otherwise would be a row that does nothing. See
+/// [`lxb_steam::collections::Collection::editable`].
+fn group_membership_rows(
+    app_id: u32,
+    groups: &[lxb_steam::collections::Collection],
+) -> Vec<menu::Entry> {
+    groups
+        .iter()
+        .enumerate()
+        .filter(|(_, group)| group.editable())
+        .map(|(index, group)| {
+            let in_it = group.added.contains(&app_id);
+            let row = menu::Entry::new(
+                menu::Command::SteamGroupMembership(index, app_id, !in_it),
+                group.name.clone(),
+            )
+            // Held: a game is often in more than one group, and a list that
+            // folded after the first tick would make three groups three
+            // journeys back into the menu.
+            .holds();
+            match in_it {
+                true => row.glyph(icons::CHOSEN),
+                false => row,
+            }
+        })
+        .collect()
+}
+
+/// `groups` is how many groups the account has at all — the client's own
+/// filters included, because what the row asks is whether there is a list to
+/// open and not what is on it. It comes in rather than off `game` because
+/// this is a free function with no shell behind it, which is what keeps the
+/// menu testable without one.
+fn steam_game_menu_rows(game: &apps::Game, groups: usize) -> Vec<menu::Entry> {
     use lxb_steam::library::Standing;
 
     let mut rows = Vec::new();
@@ -43129,6 +43394,20 @@ fn steam_game_menu_rows(game: &apps::Game) -> Vec<menu::Entry> {
             menu::Command::SteamCompatibility(game.app_id),
             crate::i18n::text("label-compatibility"),
         ));
+        // Which groups this game is in — the one thing about a library's
+        // arrangement that is about *this* game, which is why it is up here
+        // with the commands rather than down with the column's settings.
+        // Offered wherever the client's groups are readable at all, whether or
+        // not the game is on the disk: a group is a fact about the account.
+        if groups > 0 {
+            rows.push(
+                menu::Entry::new(
+                    menu::Command::SteamAddToGroup(game.app_id),
+                    crate::i18n::text("shell-add-to-group"),
+                )
+                .glyph(icons::FILE_FOLDER),
+            );
+        }
         // Anything with a whole copy on the disk can be taken off it. Not a
         // part-built one: that is the row above, which promises to delete what
         // arrived, and offering both would be two names for one thing. And not
@@ -44098,6 +44377,10 @@ fn grouping_rows(showing: crate::groups::Showing) -> Vec<menu::Entry> {
     ]
     .into_iter()
     .map(|mode| {
+        // Held, the way the switches under them are: this list is a set of
+        // controls *on* the column rather than ways off the panel, and a mode
+        // that folded the menu away would take the switches it just greyed or
+        // un-greyed with it before either could be read.
         chosen(
             menu::Entry::new(
                 menu::Command::SteamGroupingMode(mode),
@@ -44105,6 +44388,7 @@ fn grouping_rows(showing: crate::groups::Showing) -> Vec<menu::Entry> {
             ),
             mode == showing.mode,
         )
+        .holds()
     })
     .collect();
     for (which, said, on) in [
@@ -44132,7 +44416,7 @@ fn grouping_rows(showing: crate::groups::Showing) -> Vec<menu::Entry> {
             crate::groups::Mode::Classic => row.disabled(),
             _ => row,
         };
-        rows.push(row);
+        rows.push(row.holds());
     }
     rows.push(menu::Entry::new(menu::Command::Dismiss, crate::i18n::text("shell-cancel")).group(1));
     rows
@@ -44519,8 +44803,86 @@ mod steam_game_menu_tests {
         assert!(labels(&game).contains(&"Stop and Delete".to_string()));
     }
 
+    /// A game can be put into a group where the account has any, and the row
+    /// is not offered where it has none: there would be no list for it to
+    /// open, and a row that opened an empty one is a row that does nothing.
+    #[test]
+    fn a_game_is_offered_its_groups_only_where_there_are_any() {
+        let game = game(true, true);
+        let without: Vec<String> = steam_game_menu_rows(&game, 0)
+            .into_iter()
+            .map(|row| row.label)
+            .collect();
+        assert!(!without.contains(&"Add to group".to_string()));
+        let with: Vec<String> = steam_game_menu_rows(&game, 2)
+            .into_iter()
+            .map(|row| row.label)
+            .collect();
+        assert!(with.contains(&"Add to group".to_string()));
+    }
+
+    /// A tick is a control *on* the panel rather than a way off it: both tick
+    /// lists stay standing under the press, so two switches — or two groups —
+    /// are two presses rather than four journeys back into the menu. Only the
+    /// way out closes.
+    #[test]
+    fn the_two_tick_lists_hold_the_panel_open() {
+        for row in grouping_rows(settings::grouping()) {
+            let leaves = row.command == menu::Command::Dismiss;
+            assert_eq!(
+                row.holds, !leaves,
+                "{:?} must {} the panel",
+                row.command,
+                if leaves { "close" } else { "hold" }
+            );
+        }
+        let groups = [lxb_steam::collections::Collection {
+            id: "uc-one".to_string(),
+            name: "Playing".to_string(),
+            added: Vec::new(),
+            removed: Vec::new(),
+            dynamic: false,
+        }];
+        for row in group_membership_rows(7, &groups) {
+            assert!(row.holds, "{:?} must hold the panel", row.command);
+        }
+    }
+
+    /// The list under that row: one line per group somebody made, ticked
+    /// where the game is in it, and the client's own filters are not in it.
+    #[test]
+    fn the_group_list_ticks_where_the_game_is() {
+        let group = |id: &str, name: &str, added: Vec<u32>, dynamic: bool| {
+            lxb_steam::collections::Collection {
+                id: id.to_string(),
+                name: name.to_string(),
+                added,
+                removed: Vec::new(),
+                dynamic,
+            }
+        };
+        let collections = vec![
+            group("uc-one", "Playing", vec![7], false),
+            group("uc-filter", "Installed", Vec::new(), true),
+            group("uc-two", "Later", Vec::new(), false),
+        ];
+        let rows = group_membership_rows(7, &collections);
+        let labels: Vec<&str> = rows.iter().map(|row| row.label.as_str()).collect();
+        assert_eq!(labels, vec!["Playing", "Later"]);
+        assert!(matches!(
+            rows[0].command,
+            menu::Command::SteamGroupMembership(0, 7, false)
+        ));
+        assert!(matches!(
+            rows[1].command,
+            menu::Command::SteamGroupMembership(2, 7, true)
+        ));
+        assert_eq!(rows[0].glyph, Some(icons::CHOSEN));
+        assert_eq!(rows[1].glyph, None);
+    }
+
     fn labels(game: &apps::Game) -> Vec<String> {
-        steam_game_menu_rows(game)
+        steam_game_menu_rows(game, 0)
             .into_iter()
             .map(|row| row.label)
             .collect()
@@ -44647,7 +45009,7 @@ mod steam_game_menu_tests {
     /// about the shelf rather than the file.
     #[test]
     fn the_order_of_the_column_is_not_a_thing_done_to_the_game() {
-        let rows = steam_game_menu_rows(&game(true, true));
+        let rows = steam_game_menu_rows(&game(true, true), 0);
         let sort = rows
             .iter()
             .find(|row| row.command == menu::Command::SteamSort)
@@ -44794,7 +45156,7 @@ mod steam_game_menu_tests {
     /// that said "with Steam" would be promising a window that never comes.
     #[test]
     fn only_the_row_that_raises_a_steam_window_is_named_for_it() {
-        let rows = steam_game_menu_rows(&game(true, true));
+        let rows = steam_game_menu_rows(&game(true, true), 0);
         assert_eq!(rows[0].command, menu::Command::Launch);
         assert!(rows[1].label.ends_with("with Steam"));
         assert!(!rows[2].label.contains("Steam"));
@@ -45374,7 +45736,7 @@ mod steam_game_menu_tests {
 
     #[test]
     fn the_uninstall_row_asks_rather_than_removes() {
-        let rows = steam_game_menu_rows(&game(true, true));
+        let rows = steam_game_menu_rows(&game(true, true), 0);
         // Found rather than counted to: this row's neighbours change as rows
         // are added to the menu, and what it is has to go on being checked.
         let uninstall = rows

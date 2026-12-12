@@ -1005,6 +1005,17 @@ pub enum Command {
     SteamGrouping,
     SteamGroupingMode(crate::groups::Mode),
     SteamGroupingSwitch(GroupingSwitch),
+    /// The groups this one game is in, as a list to tick through. The game
+    /// travels with the command because a row knows nothing but its own
+    /// command, and the panel is about one game.
+    SteamAddToGroup(u32),
+    /// Put a game into one of the account's groups, or take it out: where the
+    /// group stands in the list the panel was built from, the game, and which
+    /// way.
+    SteamGroupMembership(usize, u32, bool),
+    /// Close this session's client so that the groups can be written — the
+    /// button of the panel that says why. See `Shell::close_for_the_groups`.
+    SteamCloseForGroups,
     /// The same game orders applied only to the Trophies library.
     RetroAchievementsConfigure,
     RetroAchievementsBack,
