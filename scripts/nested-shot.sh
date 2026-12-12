@@ -71,6 +71,21 @@ scratch_home="$out/home"
 mkdir -p "$scratch_home/.config/lxb"
 rm -rf -- "${scratch_home:?scratch home unset}/Pictures"
 
+# Anything the run needs on the scratch disk before the shell comes up:
+# `LXB_SHOT_SEED` names a directory whose contents are laid over the scratch
+# home, and nothing is laid over it from an unset or empty one.
+#
+# For the states the shell reads off the *disk* rather than off its own
+# command line: a Steam that looks set up (`~/.steam/steam/steamapps`), a
+# groups file for an account, a saved sign-in. A fixture can invent a library
+# but not a machine, and a session whose Steam looks like a first run offers
+# to install it instead of showing the column the fixture was for. Laid down
+# before this script writes the session's own config, so that the config here
+# is the one the shell reads.
+if [[ -n "${LXB_SHOT_SEED:-}" ]]; then
+    cp -a -- "${LXB_SHOT_SEED:?LXB_SHOT_SEED is empty}/." "$scratch_home/"
+fi
+
 # **Nothing in here may be heard.** This session has a shell in it that plays
 # interface sounds, and a run of this script is somebody watching a picture,
 # not listening to one — a nested shell chiming into the speakers of the
