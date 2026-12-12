@@ -577,6 +577,12 @@ matters most where the board comes up on its own: a search box taking the
 cursor should not cost the user a keystroke, nor leave them looking past a
 keyboard they are not using.
 
+A modifier on its own is the one key that does **not** dismiss it, and it is
+what makes the promise above hold: the board is holding the keyboard, so a Ctrl
+let go of here is a Ctrl the application never sees, and the `C` after it would
+arrive as a plain `c`. Held, it is part of the keyboard the board is passing
+on, and the letter that does dismiss the board goes out with it.
+
 Nothing on the board is navigable from a keyboard, deliberately. Arrows that
 moved a cursor around a picture of the keys already under the user's hands
 would be six keys spent on the one thing a keyboard makes pointless. Escape is

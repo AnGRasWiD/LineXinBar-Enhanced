@@ -1503,17 +1503,60 @@ pub enum Typed {
 ///
 /// Escape is the one key that dismisses without typing, which is what it has
 /// always done here and what it does on every keyboard that appears by itself.
+/// A *modifier* is the other exception, and it is not an exception to the rule
+/// so much as the half of it that was missing: see [`is_modifier`].
 pub fn interpret(keysym: Keysym) -> Typed {
     if keysym == Keysym::Escape {
         return Typed::Close;
     }
+    if is_modifier(keysym) {
+        // Half of a chord, and not a dismissal: the board holds the keyboard
+        // this key arrived on, so a Ctrl dropped here is a Ctrl the
+        // application never sees. Kept, it is part of the keyboard state the
+        // compositor already reports, and the letter that does dismiss the
+        // board goes out with it — which is what the doc above promises.
+        return Typed::Ignored;
+    }
     match stroke_for(keysym) {
         Some(stroke) => Typed::Send(stroke),
-        // A modifier on its own, a Super key, a volume key: nothing the board
-        // has a key for. The hand is still on a keyboard, so the board still
-        // goes; the key goes nowhere, which is where it was already headed.
+        // Anything else the board has no key for: a Super key, a Print, a key
+        // of a layout this board does not carry. The hand is still on a
+        // keyboard, so the board still goes; the key goes nowhere, which is
+        // where it was already headed.
         None => Typed::Close,
     }
+}
+
+/// Whether a key is a modifier, which is not a dismissal for the board.
+///
+/// A modifier is half of a chord, and a chord is the one thing the board's
+/// dismissal would break. The board takes the physical keyboard while it is up
+/// — the compositor routes every key to it — so a Ctrl pressed and dropped
+/// there is a Ctrl the application never sees, and the `C` that follows
+/// arrives as a plain `c`: copy and paste do nothing, in the browser the board
+/// had come up in. That is issue #54, reported with `Ctrl+C`/`Ctrl+V` and a
+/// browser.
+///
+/// Held instead, the modifier is part of the keyboard state the compositor
+/// reports to the shell's own grab, and [`Osk::send`] puts it around the next
+/// stroke — so `Ctrl+C` reaches the application as `Ctrl+C`, and the *board's*
+/// own latched Ctrl works the same way it always did.
+fn is_modifier(keysym: Keysym) -> bool {
+    matches!(
+        keysym,
+        Keysym::Shift_L
+            | Keysym::Shift_R
+            | Keysym::Control_L
+            | Keysym::Control_R
+            | Keysym::Alt_L
+            | Keysym::Alt_R
+            | Keysym::Super_L
+            | Keysym::Super_R
+            | Keysym::Meta_L
+            | Keysym::Meta_R
+            | Keysym::Hyper_L
+            | Keysym::Hyper_R
+    )
 }
 
 /// The stroke the board's keymap would use for this keysym, if it has one.
@@ -3709,6 +3752,9 @@ mod tests {
     /// Nothing on it is navigable from a keyboard, because navigating a
     /// picture of the keys already under your hands is not a thing anybody
     /// wants to do.
+    ///
+    /// Modifiers are the exception and have their own test — see
+    /// [`a_modifier_alone_is_half_a_chord_and_not_a_dismissal`].
     #[test]
     fn any_key_on_a_real_keyboard_puts_the_board_away() {
         let _held = alone();
@@ -3727,13 +3773,50 @@ mod tests {
             // Not a key the board has anything to say about, and still a key
             // the user pressed.
             Keysym::Print,
-            Keysym::Shift_L,
         ] {
             assert!(
                 !matches!(interpret(keysym), Typed::Ignored),
                 "{keysym:?} left the board on screen"
             );
         }
+    }
+
+    /// A modifier is not a dismissal: it is half of a chord, and the board is
+    /// holding the keyboard the other half will arrive on.
+    ///
+    /// Issue #54, reported as copy and paste doing nothing in a browser: the
+    /// board was up, a Ctrl pressed on the desk closed it and went nowhere —
+    /// the application never saw a Ctrl — and the `C` that followed arrived as
+    /// a plain `c`. Held instead, the compositor reports the modifier to the
+    /// shell's grab, and the stroke that dismisses the board goes out with it.
+    #[test]
+    fn a_modifier_alone_is_half_a_chord_and_not_a_dismissal() {
+        for keysym in [
+            Keysym::Shift_L,
+            Keysym::Shift_R,
+            Keysym::Control_L,
+            Keysym::Control_R,
+            Keysym::Alt_L,
+            Keysym::Alt_R,
+            Keysym::Super_L,
+            Keysym::Super_R,
+        ] {
+            assert_eq!(
+                interpret(keysym),
+                Typed::Ignored,
+                "{keysym:?} dismissed the board and dropped half a chord"
+            );
+        }
+        // A lock is not a chord and still dismisses: it says the user has a
+        // keyboard, and nothing it would have done is lost — the grab would
+        // have swallowed it either way.
+        assert_eq!(interpret(Keysym::Caps_Lock), Typed::Close);
+
+        // And the letter that finishes the chord is still a dismissal, sent
+        // with the modifier the grab is holding — that half is
+        // [`Osk::send`]'s, which reads the modifiers off the grab.
+        assert_eq!(interpret(Keysym::c), Typed::Send(Stroke::Char('c')));
+        assert_eq!(interpret(Keysym::Escape), Typed::Close);
     }
 
     /// And the other half, which matters just as much: the board is holding
@@ -3794,7 +3877,12 @@ mod tests {
         // A key with no character and no place on the board takes the board
         // away and goes nowhere itself, which is where it was already headed.
         assert_eq!(interpret(Keysym::Print), Typed::Close);
-        assert_eq!(interpret(Keysym::Shift_L), Typed::Close);
+
+        // And a modifier is the one key that does *not* take it away: it is
+        // half of a chord, and the board is holding the keyboard the other
+        // half will arrive on. See [`is_modifier`], and issue #54.
+        assert_eq!(interpret(Keysym::Shift_L), Typed::Ignored);
+        assert_eq!(interpret(Keysym::Control_L), Typed::Ignored);
     }
 
     /// Closing on a keystroke is only half of it. The board is offered to a
