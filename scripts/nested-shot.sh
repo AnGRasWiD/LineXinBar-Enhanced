@@ -82,6 +82,12 @@ rm -rf -- "${scratch_home:?scratch home unset}/Pictures"
 # to install it instead of showing the column the fixture was for. Laid down
 # before this script writes the session's own config, so that the config here
 # is the one the shell reads.
+#
+# A seed may carry `~/.config/lxb/shell.toml` as well, and a run that wants
+# the bar rather than the first run's question should: a session with no
+# settings file at all asks which interface it wants before anything else —
+# see `settings::first_run`. One line is enough (`ui-variant = "enhanced"`),
+# because a file that says anything is a file.
 if [[ -n "${LXB_SHOT_SEED:-}" ]]; then
     cp -a -- "${LXB_SHOT_SEED:?LXB_SHOT_SEED is empty}/." "$scratch_home/"
 fi
