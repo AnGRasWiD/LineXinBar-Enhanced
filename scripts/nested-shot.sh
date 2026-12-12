@@ -58,8 +58,14 @@ fi
 # How long the whole run lasts, which has to outlast the last action in the
 # script. Taken from the script itself rather than guessed at: a run that ends
 # before its own screenshot is a run that proves nothing.
+#
+# The action's own second, rounded up — one at 9.5 has to be outlasted past
+# 13.5 — and then the four the shell takes to come down after it. In the
+# shell's own arithmetic rather than through `bc`, whose `13.5` this `printf`
+# refuses as not a number at all.
 last=$(printf '%s\n' "$actions" | tr ',' '\n' | cut -d: -f1 | sort -g | tail -1)
-lifetime=$(printf '%.0f' "$(echo "$last + 4" | bc)")
+last=${last%.*}
+lifetime=$((last + 5))
 
 scratch_home="$out/home"
 mkdir -p "$scratch_home/.config/lxb"
