@@ -29497,9 +29497,11 @@ mod tests {
                 .fold(0.0_f32, f32::max)
         };
 
-        let menu_pane = guide_scene(&guide, Some("Celeste"), None, &cards, highlight);
-        guide.move_focus(crate::guide::Move::Right, cards.len());
+        // The menu opens on the cards — see [`Guide::open`] — so it is Left,
+        // not Right, that moves the focus into the column.
         let cards_pane = guide_scene(&guide, Some("Celeste"), None, &cards, highlight);
+        guide.move_focus(crate::guide::Move::Left, cards.len());
+        let menu_pane = guide_scene(&guide, Some("Celeste"), None, &cards, highlight);
 
         assert!(
             accent_alpha(&cards_pane) > accent_alpha(&menu_pane),

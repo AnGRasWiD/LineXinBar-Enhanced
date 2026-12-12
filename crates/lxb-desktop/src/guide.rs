@@ -1796,11 +1796,20 @@ impl Guide {
     /// the same thing.
     pub fn open(&mut self) {
         self.mode = Some(Mode::Menu);
-        // Where it was left last time, and the power button the first time.
-        self.selected = Some(self.remembered.unwrap_or(Item::Power));
+        // Where it was left last time; the first entry of the column, where it
+        // has never been opened. **Not the power button**, which is what it
+        // used to be: the one entry in the column that ends the session was
+        // also the entry every first menu opened on.
+        self.selected = self.remembered;
         self.selected_column = 0;
         self.pressed = None;
-        self.pane = Some(Pane::Menu);
+        // And the *cards*, not the column: the white frame starts on the
+        // screen the menu was opened from — the card the user was looking at —
+        // and the entries are one direction away. The menu used to open with
+        // the highlight in the column, so opening it over the start screen put
+        // the frame on the power button and the screen the user came from went
+        // unmarked.
+        self.pane = Some(Pane::Windows);
         self.selected_window = 0;
         self.power = None;
         // Shut, not falling shut: a menu dismissed with the dialog up and
@@ -2243,6 +2252,10 @@ mod tests {
     fn pointing_crosses_between_the_column_and_the_deck() {
         let mut guide = Guide::default();
         guide.open();
+        // The menu opens on the cards — see [`Guide::open`] — and the entries
+        // are one direction away.
+        assert_eq!(guide.pane(), Pane::Windows);
+        assert!(guide.select(Item::Close, WINDOW));
         assert_eq!(guide.pane(), Pane::Menu);
 
         assert!(guide.select_window(2, 4));
@@ -2487,11 +2500,11 @@ mod tests {
         const CARDS: usize = 3;
         let mut guide = Guide::default();
         guide.open();
-        assert_eq!(guide.pane(), Pane::Menu);
+        assert_eq!(guide.pane(), Pane::Windows);
 
-        // The first step is off the menu and onto the *second* card: card one
-        // is the application already in front, and somebody pressing this once
-        // is asking for the one behind it.
+        // The first step is onto the *second* card: card one is the application
+        // already in front, and somebody pressing this once is asking for the
+        // one behind it.
         assert!(guide.walk(false, CARDS));
         assert_eq!(guide.pane(), Pane::Windows);
         assert_eq!(guide.selected_window(CARDS), 1);
@@ -2521,26 +2534,20 @@ mod tests {
         assert!(!guide.walk(false, 1));
         assert!(!guide.walk(true, 1));
         assert!(!guide.walk(false, 0));
-        assert_eq!(guide.pane(), Pane::Menu);
+        assert_eq!(guide.pane(), Pane::Windows, "and it was never anywhere else");
     }
 
     #[test]
-    fn focus_crosses_between_menu_and_cards_and_back() {
+    fn focus_crosses_between_cards_and_the_menu_and_back() {
         let mut guide = Guide::default();
         guide.open();
-        assert_eq!(guide.pane(), Pane::Menu);
-
-        // Right with nothing running goes nowhere.
-        assert!(!guide.move_focus(Move::Right, 0));
-        assert_eq!(guide.pane(), Pane::Menu);
-
-        // With windows it enters the cards on the first one.
-        assert!(guide.move_focus(Move::Right, 3));
+        // The focus starts on the cards — the screen the menu was opened from
+        // — so Left is what reaches the entries.
         assert_eq!(guide.pane(), Pane::Windows);
-        assert_eq!(guide.selected_window(3), 0);
 
-        // Down walks the column and stops at its end rather than wrapping;
-        // Up walks back and stops at the top the same way.
+        // Down walks the cards and stops at the end rather than wrapping; Up
+        // walks back and stops at the top the same way.
+        assert!(!guide.move_focus(Move::Down, 1), "one card is nothing to walk");
         assert!(guide.move_focus(Move::Down, 3));
         assert_eq!(guide.selected_window(3), 1);
         assert!(guide.move_focus(Move::Down, 3));
@@ -2549,24 +2556,33 @@ mod tests {
         assert!(guide.move_focus(Move::Up, 3));
         assert_eq!(guide.selected_window(3), 1);
 
-        // Left returns to the menu from any card, not just the first.
+        // Left enters the column from any card, not just the first.
         assert!(guide.move_focus(Move::Left, 3));
         assert_eq!(guide.pane(), Pane::Menu);
-        // And coming back resumes on the card that was selected.
+        // And Right off the column comes back to the cards, on the card that
+        // was selected.
         assert!(guide.move_focus(Move::Right, 3));
+        assert_eq!(guide.pane(), Pane::Windows);
         assert_eq!(guide.selected_window(3), 1);
+
+        // Right with nothing running goes nowhere: the start screen alone is
+        // not a deck to walk.
+        assert!(guide.move_focus(Move::Left, 0));
+        assert_eq!(guide.pane(), Pane::Menu);
+        assert!(!guide.move_focus(Move::Right, 0));
+        assert_eq!(guide.pane(), Pane::Menu);
     }
 
     #[test]
-    fn reopening_resets_focus_to_the_menu() {
+    fn reopening_lands_on_the_cards_again() {
         let mut guide = Guide::default();
         guide.open();
-        guide.move_focus(Move::Right, 2);
         guide.move_focus(Move::Down, 2);
+        guide.move_focus(Move::Left, 2);
         guide.close();
 
         guide.open();
-        assert_eq!(guide.pane(), Pane::Menu);
+        assert_eq!(guide.pane(), Pane::Windows, "the screen it was opened from");
         assert_eq!(guide.selected_window(2), 0);
     }
 
@@ -3033,15 +3049,19 @@ mod tests {
         assert!(!guide.pressing());
     }
 
-    /// The bars are near the top of the column, so opening the menu could
-    /// easily land on one — and then A, the button that means "do the thing",
+    /// The first entry of the column is a tile, and that is where opening the
+    /// menu lands: the bars sit further down, and a press of A on one of them
     /// would mute the session instead of doing nothing harmful.
+    ///
+    /// It used to land on the power button — the one entry that ends the
+    /// session — which was harmless and the wrong thing to greet somebody
+    /// with.
     #[test]
-    fn opening_lands_on_the_power_button() {
+    fn opening_lands_on_the_first_entry() {
         let mut guide = Guide::default();
         guide.set_bars(BOTH_BARS);
         guide.open();
-        assert_eq!(guide.selected_item(WINDOW), Some(Item::Power));
+        assert_eq!(guide.selected_item(WINDOW), Some(Item::Mixer));
         assert!(guide.select(Item::Close, WINDOW));
 
         // Up from Close reaches them, and the wrap still comes out at the
@@ -3081,16 +3101,18 @@ mod tests {
     fn opening_returns_to_the_entry_the_menu_was_left_on() {
         let mut guide = Guide::default();
         guide.open();
-        assert_eq!(guide.selected_item(WINDOW), Some(Item::Power));
-        guide.select(Item::Mixer, WINDOW);
+        assert_eq!(guide.selected_item(WINDOW), Some(Item::Mixer));
+        guide.select(Item::DoNotDisturb, WINDOW);
         guide.close();
 
         guide.open();
-        assert_eq!(guide.selected_item(WINDOW), Some(Item::Mixer));
+        assert_eq!(guide.selected_item(WINDOW), Some(Item::DoNotDisturb));
 
+        // And a menu that has never been used opens on the first entry, not
+        // on the one the last session happened to leave it on.
         let mut fresh = Guide::default();
         fresh.open();
-        assert_eq!(fresh.selected_item(WINDOW), Some(Item::Power));
+        assert_eq!(fresh.selected_item(WINDOW), Some(Item::Mixer));
     }
 
     /// Close names the application, because it kills the card under the cursor
@@ -4108,7 +4130,10 @@ mod tests {
         assert!(guide.is_showing(), "but it is still drawn, on its way out");
         let first = guide.age();
         assert!(first > GUIDE_ENTRANCE * 0.9, "it leaves from where it stood: {first}");
-        assert!(guide.aiming(), "first the outline lands on its window");
+        // The focus never left the card — the menu opens on it, see
+        // [`Guide::open`] — so there is nothing for the outline to travel to
+        // and the window grows back at once.
+        assert!(!guide.aiming(), "the ring is already on the card");
         std::thread::sleep(std::time::Duration::from_millis(
             (GUIDE_AIM * 1000.0) as u64 + 120,
         ));
