@@ -145,13 +145,9 @@ pub struct ControllerInput {
     /// what GilRs is reading — see [`crate::pad_guard`]. It arrives here and
     /// nowhere else on the machine.
     guard: PadGuard,
-    /// Whether the guide button now held down has already been spent on a
-    /// chord, and so must not open the overlay when it comes back up.
-    ///
-    /// One flag for every pad on the machine, because the guide button is one
-    /// control however many controllers are plugged in — and because a chord
-    /// is answered once, not once per device that could have spelled it.
-    guide_chorded: bool,
+    /// The holds the guide button and the keyboard chord's two halves are
+    /// spelled with, carried between polls. See [`Holds`].
+    holds: Holds,
     /// The pad a thumb was last on.
     ///
     /// Which controller a person is *using* is not a question a machine with
@@ -240,6 +236,71 @@ enum Arrived {
     Guard,
 }
 
+/// One half of the keyboard chord, carried between polls: whether it is down,
+/// and whether a chord has claimed it.
+///
+/// Select and the left-hand face button are each two things at once — the
+/// search and the friends list on their own, and a half of the keyboard with
+/// the other one held — and which of the two a press is cannot be known when it
+/// goes down. So neither is answered then: the press is remembered here, a
+/// chord that arrives claims it with [`Hold::spend`], and a hold nothing
+/// claimed is answered when the button comes back up. The guide button's hold
+/// is the same idea, and has a flag of its own beside these two — see
+/// [`Holds::guide`].
+#[derive(Debug, Default, Clone, Copy)]
+struct Hold {
+    /// Whether the button is down.
+    down: bool,
+    /// Whether a chord has spent this hold, and so its release is worth
+    /// nothing.
+    spent: bool,
+}
+
+impl Hold {
+    /// Take the press of this half, with nothing spent on it yet.
+    fn pressed(&mut self) {
+        self.down = true;
+        self.spent = false;
+    }
+
+    /// Claim the hold for a chord.
+    fn spend(&mut self) {
+        self.spent = true;
+    }
+
+    /// Let the button go: whether the hold was never claimed, and so the press
+    /// is still to be answered with what the button is worth on its own.
+    fn released(&mut self) -> bool {
+        let unspent = self.down && !self.spent;
+        self.down = false;
+        self.spent = false;
+        unspent
+    }
+
+    /// Whether the button is down, whether or not a chord has spent it.
+    fn held(&self) -> bool {
+        self.down
+    }
+}
+
+/// The holds the guide button and the keyboard chord's two halves are spelled
+/// with, carried between polls.
+#[derive(Debug, Default, Clone, Copy)]
+struct Holds {
+    /// Whether the guide button now down has already been spent on a chord,
+    /// and so must not open the overlay when it comes back up.
+    ///
+    /// One flag for every pad on the machine, because the guide button is one
+    /// control however many controllers are plugged in — and because a chord
+    /// is answered once, not once per device that could have spelled it.
+    guide: bool,
+    /// Select's hold: the search on its own, and the chord's modifier.
+    select: Hold,
+    /// The left-hand face button's hold: the friends list on its own, and the
+    /// chord's other half.
+    face: Hold,
+}
+
 impl ControllerInput {
     pub fn new(enabled: bool) -> Self {
         if !enabled {
@@ -249,7 +310,7 @@ impl ControllerInput {
                 navigation: Navigation::default(),
                 dpad_held: [false; Direction::COUNT],
                 triggers_held: (false, false),
-                guide_chorded: false,
+                holds: Holds::default(),
                 last_touched: None,
                 taken: Taken::default(),
                 raw_buttons_held: false,
@@ -270,7 +331,7 @@ impl ControllerInput {
                     navigation: Navigation::default(),
                     dpad_held: [false; Direction::COUNT],
                     triggers_held: (false, false),
-                    guide_chorded: false,
+                    holds: Holds::default(),
                     last_touched: None,
                     taken: Taken::default(),
                     raw_buttons_held: false,
@@ -288,7 +349,7 @@ impl ControllerInput {
                     navigation: Navigation::default(),
                     dpad_held: [false; Direction::COUNT],
                     triggers_held: (false, false),
-                    guide_chorded: false,
+                    holds: Holds::default(),
                     last_touched: None,
                     taken: Taken::default(),
                     raw_buttons_held: false,
@@ -521,10 +582,10 @@ impl ControllerInput {
         // rather than of what the shell made of them: a shoulder button bound
         // to nothing is still a hand on the controller.
         let mut stirred = false;
-        // Whether the guide button has already been spent, carried out of the
-        // field and back into it so both halves below can read and write it
-        // while GilRs is borrowed.
-        let mut chorded = self.guide_chorded;
+        // The holds the chords are spelled with, carried out of the field and
+        // back into it so both halves below can read and write them while
+        // GilRs is borrowed.
+        let mut holds = self.holds;
 
         // The guide button of every pad GilRs can see, which GilRs cannot see:
         // it is held back from the stand-in device the guard leaves in the
@@ -538,7 +599,7 @@ impl ControllerInput {
         // has had its chance to claim the hold. Doing both here would open the
         // guide on a screenshot chord whose two halves landed in one poll.
         // And what has already been answered, carried out of the field and
-        // back into it for the same reason `chorded` is: every one of the
+        // back into it for the same reason the holds are: every one of the
         // pushes below happens while GilRs is borrowed. See [`answer`].
         let mut answered = std::mem::take(&mut self.answered);
         let mut copies = std::mem::take(&mut self.copies);
@@ -547,7 +608,7 @@ impl ControllerInput {
         let guide_held = self.guard.guide_held();
         stirred |= guide.pressed || guide_held;
         if guide.pressed {
-            chorded = false;
+            holds.guide = false;
         }
 
         // The Steam Controller first, and outside everything GilRs does: that
@@ -569,7 +630,7 @@ impl ControllerInput {
             {
                 self.last_touched = Some(Touched::SteamController);
             }
-            for action in pad_actions(frame, &mut chorded) {
+            for action in pad_actions(frame, &mut holds) {
                 answer(
                     &mut actions,
                     &mut answered,
@@ -643,30 +704,73 @@ impl ControllerInput {
                         self.last_touched = Some(Touched::Pad(event.id));
                         if is_guide(button, code) {
                             // A fresh hold; see the same line on the pad above.
-                            chorded = false;
+                            holds.guide = false;
                         }
                         // Which of GilRs' two naming conventions this pad's
                         // names came from. Without it the face buttons cannot
                         // be told apart at all; see [`Layout`].
                         let layout = Layout::of(gilrs, event.id);
-                        let action = chord_action(button, code, layout, select_is_held(gilrs))
-                            .or_else(|| {
-                                // Either source will do for the modifier. A
-                                // guarded pad spells it through the guard, an
-                                // unguarded one — a pad the guard could not
-                                // take, on a machine with no `/dev/uinput` —
-                                // still spells it through GilRs.
-                                let held = guide_held || guide_is_held(gilrs);
-                                steam_overlay_chord(button, code, held)
-                                    .or_else(|| photograph_chord(button, code, held))
-                            })
-                            .or_else(|| action_for_button(button, code, layout));
-                        // Both chords spelled on the guide button spend its
-                        // hold: the button was pressed for the chord, and
-                        // letting go of it must not open the guide as well.
-                        if matches!(action, Some(Action::Screenshot | Action::SteamOverlay)) {
-                            chorded = true;
-                        }
+                        // Either source will do for the modifier. A guarded pad
+                        // spells it through the guard, an unguarded one — a pad
+                        // the guard could not take, on a machine with no
+                        // `/dev/uinput` — still spells it through GilRs.
+                        let guide_now = guide_held || guide_is_held(gilrs);
+                        // The two halves of the keyboard chord are read before
+                        // the button table, and neither of them is answered
+                        // when it goes down: Select is the search and the
+                        // left-hand face button is the friends list, and either
+                        // may still turn out to be half of the chord. See
+                        // [`Holds`].
+                        let action = if is_select(button, code) {
+                            holds.select.pressed();
+                            if let Some(chord) = steam_overlay_chord(button, code, guide_now) {
+                                // Guide with Select is Valve's overlay: the one
+                                // chord answered on the way down, because the
+                                // guide button is the one that acts on its
+                                // release and a chord spelled on it cannot
+                                // wait. See [`is_guide`].
+                                holds.select.spend();
+                                holds.guide = true;
+                                Some(chord)
+                            } else if holds.face.held() {
+                                // The chord, spelled this way round: the
+                                // left-hand face button went down first.
+                                holds.select.spend();
+                                holds.face.spend();
+                                Some(Action::Keyboard)
+                            } else {
+                                None
+                            }
+                        } else if is_left_face(button, code, layout) {
+                            holds.face.pressed();
+                            // The modifier is read both ways for the reason
+                            // `select_is_held` exists: a pad the guard could
+                            // not take, and one that was already holding
+                            // Select when the shell started, have holds this
+                            // has never seen the press of.
+                            let chord = chord_action(
+                                button,
+                                code,
+                                layout,
+                                holds.select.held() || select_is_held(gilrs),
+                            );
+                            if chord.is_some() {
+                                holds.face.spend();
+                                holds.select.spend();
+                            }
+                            chord
+                        } else {
+                            let action = steam_overlay_chord(button, code, guide_now)
+                                .or_else(|| photograph_chord(button, code, guide_now))
+                                .or_else(|| action_for_button(button, code, layout));
+                            // Both chords spelled on the guide button spend its
+                            // hold: the button was pressed for the chord, and
+                            // letting go of it must not open the guide as well.
+                            if matches!(action, Some(Action::Screenshot | Action::SteamOverlay)) {
+                                holds.guide = true;
+                            }
+                            action
+                        };
                         // Every press is logged: a button that does nothing is
                         // otherwise indistinguishable from a broken controller,
                         // and this names both what the mapping made of it and
@@ -708,14 +812,45 @@ impl ControllerInput {
                     }
                     EventType::ButtonReleased(button, code) => {
                         let code = code.into_u32();
-                        // The guide button, and nothing else: the shell acts on
-                        // presses, and a menu row activated on the way back up
-                        // would fire twice. The pointer's own two buttons are
-                        // not here either — they are the triggers, and a
-                        // trigger is read as a position rather than as a press.
-                        // See [`Sticks::read`].
-                        if is_guide(button, code) {
-                            if !chorded {
+                        let layout = Layout::of(gilrs, event.id);
+                        // Select and the left-hand face button are answered
+                        // here rather than on the way down — see the press
+                        // above — and only when no chord claimed the hold: the
+                        // search, and the friends list. See [`Holds`].
+                        if is_select(button, code) {
+                            if holds.select.released() {
+                                if let Some(action) = action_for_button(button, code, layout) {
+                                    answer(
+                                        &mut actions,
+                                        &mut answered,
+                                        action,
+                                        Arrived::Pad(event.id),
+                                        now,
+                                    );
+                                }
+                            }
+                        } else if is_left_face(button, code, layout) {
+                            if holds.face.released() {
+                                if let Some(action) = action_for_button(button, code, layout) {
+                                    answer(
+                                        &mut actions,
+                                        &mut answered,
+                                        action,
+                                        Arrived::Pad(event.id),
+                                        now,
+                                    );
+                                }
+                            }
+                        } else if is_guide(button, code) {
+                            // The shell acts on presses, and a menu row
+                            // activated on the way back up would fire twice:
+                            // the guide button is answered here only because
+                            // the chords above are spelled on it, and only
+                            // when none of them claimed the hold. The pointer's
+                            // own two buttons are not here either — they are
+                            // the triggers, and a trigger is read as a position
+                            // rather than as a press. See [`Sticks::read`].
+                            if !holds.guide {
                                 answer(
                                     &mut actions,
                                     &mut answered,
@@ -724,7 +859,7 @@ impl ControllerInput {
                                     now,
                                 );
                             }
-                            chorded = false;
+                            holds.guide = false;
                         }
                     }
                     _ => {}
@@ -744,6 +879,14 @@ impl ControllerInput {
         self.taken
             .refused
             .retain(|id| !gone.contains(id) && !arrived.contains(id));
+        // And it took the holds it was spelling with it: a Select or face
+        // press whose release is never coming must not leave the next pad's
+        // press read as half of a chord. The guide's own hold needs none of
+        // this — the next press of it begins a fresh one.
+        if !gone.is_empty() {
+            holds.select = Hold::default();
+            holds.face = Hold::default();
+        }
         if self.taken.keeping && self.takes_from_applications {
             self.take_what_applications_read();
         }
@@ -753,7 +896,7 @@ impl ControllerInput {
         // chord spelled in this same poll has already claimed the hold, and a
         // hold nothing claimed is a tap. See the drain at the top.
         if guide.released {
-            if !chorded {
+            if !holds.guide {
                 answer(
                     &mut actions,
                     &mut answered,
@@ -762,7 +905,7 @@ impl ControllerInput {
                     now,
                 );
             }
-            chorded = false;
+            holds.guide = false;
         }
 
         // Every stick and the D-pad, sampled once. Some of it is read whether
@@ -809,7 +952,7 @@ impl ControllerInput {
             self.last_touched = Some(Touched::Pad(touched));
         }
         let arrows = self.arrow_edges(sticks.dpad);
-        self.guide_chorded = chorded;
+        self.holds = holds;
         self.answered = answered;
         self.copies = copies;
 
@@ -1403,16 +1546,14 @@ fn hat_directions(x: f32, y: f32) -> [bool; Direction::COUNT] {
 /// the hardware, so which button is which is known exactly rather than guessed
 /// from an SDL entry that does not cover it.
 ///
-/// Absent on purpose: `X`, which is who is on Steam on its own and the keyboard
-/// chord with `View` held — one button whose meaning a modifier changes, and a
-/// table lookup cannot see a modifier; `View` itself, which is only that
-/// chord's modifier and the
-/// overlay chord's other half; `Steam`, which acts on its release instead so
-/// the two chords spelled on it can claim the hold (see [`is_guide`]); the left
-/// stick press, which means nothing to this shell at all; and the whole D-pad,
-/// which goes through [`Navigation`] instead so that holding a direction
-/// repeats at the same rate every other pad's does. Listed here as well it
-/// would walk the menu two rows per press.
+/// Absent on purpose: `X` and `View`, the two halves of the keyboard chord —
+/// each is a button whose meaning a modifier changes, and a table lookup cannot
+/// see a modifier; `Steam`, which acts on its release instead so the two chords
+/// spelled on it can claim the hold (see [`is_guide`]); the left stick press,
+/// which means nothing to this shell at all; and the whole D-pad, which goes
+/// through [`Navigation`] instead so that holding a direction repeats at the
+/// same rate every other pad's does. Listed here as well it would walk the menu
+/// two rows per press.
 ///
 /// The triggers are not here either, and they are not buttons in the first
 /// place: this pad reports them as travel, and what the shell makes of that is
@@ -1429,40 +1570,64 @@ const PAD_ACTIONS: &[(Buttons, Action)] = &[
     // The right stick pressed, which is the videos floating over the guide. See
     // [`Action::Floating`].
     (Buttons::R3, Action::Floating),
-    // And the left-hand button — the one branded Back, View, Share or Create —
-    // whose own press is the search: the one thing on the pad that is about
-    // looking something up rather than about where the cursor is standing. It
-    // keeps that only when it is pressed alone, which is why the two chords
-    // that spend it are read in [`pad_actions`] before this row is.
-    (Buttons::VIEW, Action::Search),
 ];
 
 /// What one frame of the Steam Controller is worth to the shell.
 ///
-/// `chorded` is the guide button's hold, carried between polls: whether the
-/// button now down has already been spent on a chord and so must not open the
-/// overlay when it comes back up.
+/// `holds` are the guide button's and the keyboard chord's, carried between
+/// polls — see [`Holds`]: whether each has been spent on a chord, and whether
+/// the chord's two halves are down. The same holds every other pad's presses
+/// are read with, because a chord is answered once rather than once per device
+/// that could have spelled it.
 ///
 /// Separate from [`ControllerInput::poll`] because it is the one part of
 /// reading this pad that can be exercised without the pad: everything else
-/// there is a device to open and a report to be handed. Three chords and an
-/// edge-triggered guide button between them have more to get wrong than the
-/// table lookup they surround.
-fn pad_actions(frame: &crate::steam_hid::Frame, chorded: &mut bool) -> Vec<Action> {
+/// there is a device to open and a report to be handed. Four chords and three
+/// holds between them have more to get wrong than the table lookup they
+/// surround.
+fn pad_actions(frame: &crate::steam_hid::Frame, holds: &mut Holds) -> Vec<Action> {
     let mut actions = Vec::new();
     // A guide button going down begins a fresh hold with nothing spent on it.
     // Defensive rather than necessary: a release that never arrived must not
     // leave the one way out of a game dead for the rest of the session.
     if frame.pressed.has(Buttons::STEAM) {
-        *chorded = false;
+        holds.guide = false;
     }
     // The screenshot chord, spelled on this pad as Steam with the right bumper
     // — the same two controls as everywhere else.
     let photograph = frame.held.has(Buttons::STEAM) && frame.pressed.has(Buttons::R1);
-    // And Valve's overlay, spelled as Steam with View. `VIEW` is absent from
-    // [`PAD_ACTIONS`] already, as the keyboard chord's modifier, so this costs
-    // the pad nothing it was doing.
+    // And Valve's overlay, spelled as Steam with View.
     let overlay = frame.held.has(Buttons::STEAM) && frame.pressed.has(Buttons::VIEW);
+    // The keyboard chord's two halves, read before the table for the reason the
+    // table has neither of them: `View` is the search on its own and `X` is the
+    // friends list on its own, and either may still turn out to be half of the
+    // chord. Neither is answered when it goes down — see [`Holds`] — and a
+    // press of one with the other held is the chord, answered here.
+    let view = frame.pressed.has(Buttons::VIEW);
+    let x = frame.pressed.has(Buttons::X);
+    if view {
+        holds.select.pressed();
+    }
+    if x {
+        holds.face.pressed();
+    }
+    if view || x {
+        // Either half may have gone down in this frame or one before it: the
+        // chord is the two presses together, and `held` is what says the other
+        // one is down whichever frame brought it.
+        let chord = (view && (holds.face.held() || frame.held.has(Buttons::X)))
+            || (x && (holds.select.held() || frame.held.has(Buttons::VIEW)));
+        if overlay {
+            // Steam with View is Valve's overlay: the one chord answered on
+            // the way down, because the guide button is the one that acts on
+            // its release and a chord spelled on it cannot wait.
+            holds.select.spend();
+        } else if chord {
+            holds.select.spend();
+            holds.face.spend();
+            actions.push(Action::Keyboard);
+        }
+    }
     for (button, action) in PAD_ACTIONS {
         if !frame.pressed.has(*button) {
             continue;
@@ -1473,45 +1638,33 @@ fn pad_actions(frame: &crate::steam_hid::Frame, chorded: &mut bool) -> Vec<Actio
         if photograph && *button == Buttons::R1 {
             continue;
         }
-        // View's own press is the search, and it is spent on the chord instead
-        // whenever the chord is what is being spelled: with Steam for the
-        // overlay, and with X for the keyboard. `held` rather than `pressed` on
-        // the X half, because a chord may be spelled in either order and one
-        // frame is all the two presses share when it is spelled at once.
-        if *button == Buttons::VIEW && (overlay || frame.held.has(Buttons::X)) {
-            continue;
-        }
         actions.push(*action);
     }
     if photograph {
         actions.push(Action::Screenshot);
-        *chorded = true;
+        holds.guide = true;
     }
     if overlay {
         actions.push(Action::SteamOverlay);
-        *chorded = true;
+        holds.guide = true;
     }
     // The guide button acts on the way back up rather than the way down, so the
     // chords above can claim it; `STEAM` is absent from `PAD_ACTIONS` for that
     // reason. See [`is_guide`].
     if frame.released.has(Buttons::STEAM) {
-        if !*chorded {
+        if !holds.guide {
             actions.push(Action::Guide);
         }
-        *chorded = false;
+        holds.guide = false;
     }
-    // The left-hand face button, which is the one control on this pad a
-    // modifier changes the meaning of: `View` held with it is the keyboard
-    // chord — the same two controls as everywhere else — and on its own it is
-    // the friends panel, as `X` is on every mapped pad. That is the whole of
-    // why it is absent from `PAD_ACTIONS`: a row there would spend the press
-    // before this could read what was held with it.
-    if frame.pressed.has(Buttons::X) {
-        actions.push(if frame.held.has(Buttons::VIEW) {
-            Action::Keyboard
-        } else {
-            Action::Friends
-        });
+    // And the keyboard chord's halves on the same terms: `View`'s own press is
+    // the search and `X`'s is the friends panel, as `X` is on every mapped pad,
+    // and neither is worth anything on the way up once a chord has spent it.
+    if frame.released.has(Buttons::VIEW) && holds.select.released() {
+        actions.push(Action::Search);
+    }
+    if frame.released.has(Buttons::X) && holds.face.released() {
+        actions.push(Action::Friends);
     }
     actions
 }
@@ -1606,13 +1759,10 @@ fn select_is_held(gilrs: &Gilrs) -> bool {
 /// own because there is no spare button on a controller — every face button
 /// already means something to whatever is running.
 ///
-/// Select's own press is the search, and it is still a modifier here: the two
-/// are not at odds, because what the search raises — the field, and the board
-/// over it — is what the chord toggles, so a press that spells both puts the
-/// board away again rather than leaving the chord unable to hide what it
-/// showed. It used to open the menu as well, which *was* at odds: the menu
-/// closes any board that was up, so the face button after it could only ever
-/// be opening one afresh.
+/// The two halves are also each worth something on their own — the search, and
+/// the friends list — which is why neither is answered when it goes down: the
+/// press is held until the other half has had its chance, and a chord claims it
+/// before either of them is read on the way back up. See [`Holds`].
 fn chord_action(button: Button, code: u32, layout: Layout, select_held: bool) -> Option<Action> {
     if !select_held {
         return None;
@@ -1726,8 +1876,10 @@ fn is_select(button: Button, code: u32) -> bool {
 /// when the chord lands would leave the shell racing its own capture for the
 /// frame the compositor photographs.
 ///
-/// Select, the keyboard chord's modifier, needs none of this. It is not an
-/// action in the first place — see [`chord_action`].
+/// The two halves of the keyboard chord are answered on their release for the
+/// same reason and a different cost — each of them is an action of its own,
+/// the search and the friends list — so the hold they begin is what a chord
+/// claims before either is read. See [`Holds`].
 fn is_guide(button: Button, code: u32) -> bool {
     match button {
         Button::Mode => true,
@@ -1956,10 +2108,9 @@ fn action_for_button(button: Button, code: u32, layout: Layout) -> Option<Action
     if is_top_face(button, code, layout) {
         return Some(Action::Menu);
     }
-    // And the left-hand one, which is who is on Steam. Reached only once the
-    // chord in front of this has declined the press — see [`chord_action`],
-    // which is asked first precisely so that Select held with this button is
-    // still the keyboard rather than the panel.
+    // And the left-hand one, which is who is on Steam. Reached only for a hold
+    // no chord claimed — see [`Holds`] — which is what keeps Select held with
+    // this button the keyboard rather than the panel.
     if is_left_face(button, code, layout) {
         return Some(Action::Friends);
     }
@@ -1977,9 +2128,10 @@ fn action_for_button(button: Button, code: u32, layout: Layout) -> Option<Action
         // the two in the middle of the pad. Its own press is the search of the
         // whole bar, which is the one act on the start screen that has no
         // button of its own and the one a user looks for when they want to
-        // find something. It is still the keyboard chord's modifier, and the
-        // chord is asked before this — see [`chord_action`] — so a press that
-        // spells Select and the left face button never also opens the field.
+        // find something. It is still the keyboard chord's modifier, and a
+        // press that spells Select and the left face button never also opens
+        // the field: neither half is answered when it goes down, and this is
+        // read only for a hold no chord has spent. See [`Holds`].
         Button::Select => return Some(Action::Search),
         //
         // So is the guide button — Xbox Guide, the PlayStation button, Steam
@@ -2598,11 +2750,12 @@ mod tests {
 
     /// Select searches on its own and is still the keyboard chord's modifier.
     ///
-    /// The two are not at odds: what the search raises — the field and the
-    /// board over it — is what the chord toggles, so a press that spells both
-    /// puts the board away rather than leaving the chord unable to hide what
-    /// it showed. It used to open the menu as well, which *was* at odds: the
-    /// menu closes any board that was up.
+    /// The two are not at odds: neither half is answered when it goes down, so
+    /// a press that turns out to be half of the chord is the board rather than
+    /// the search, and one that turns out to be Select alone is the search
+    /// when the button comes back up. It used to open the menu as well, which
+    /// *was* at odds: the menu closes any board that was up, so the chord
+    /// could show the keyboard but never hide it.
     #[test]
     fn select_searches_on_its_own_and_is_still_the_chords_modifier() {
         assert_eq!(
@@ -2908,10 +3061,10 @@ mod tests {
     /// taken of one screen and the flash answering for it drawn on the other.
     #[test]
     fn the_pads_screenshot_chord_takes_its_bumper_with_it() {
-        let mut chorded = false;
+        let mut holds = Holds::default();
         let steam_down = pad_frame(Buttons::STEAM, Buttons::STEAM, Buttons::empty());
         assert_eq!(
-            pad_actions(&steam_down, &mut chorded),
+            pad_actions(&steam_down, &mut holds),
             Vec::new(),
             "the guide button does nothing on the way down"
         );
@@ -2922,25 +3075,26 @@ mod tests {
             Buttons::empty(),
         );
         assert_eq!(
-            pad_actions(&with_bumper, &mut chorded),
+            pad_actions(&with_bumper, &mut holds),
             vec![Action::Screenshot]
         );
-        assert!(chorded, "the hold has been spent");
+        assert!(holds.guide, "the hold has been spent");
 
         // And letting go of Steam afterwards opens nothing: the button did the
         // one job it was pressed for.
         let steam_up = pad_frame(Buttons::empty(), Buttons::empty(), Buttons::STEAM);
-        assert_eq!(pad_actions(&steam_up, &mut chorded), Vec::new());
-        assert!(!chorded, "and the next press begins a fresh hold");
+        assert_eq!(pad_actions(&steam_up, &mut holds), Vec::new());
+        assert!(!holds.guide, "and the next press begins a fresh hold");
     }
 
-    /// Steam held with View asks for Valve's overlay, and spends the hold doing
-    /// it — the shell's own guide must not also open behind it.
+    /// Steam held with View asks for Valve's overlay, and spends both holds
+    /// doing it — the shell's own guide must not also open behind it, and
+    /// View's own press is not also the search.
     #[test]
     fn the_pads_overlay_chord_spends_the_guide_buttons_hold() {
-        let mut chorded = false;
+        let mut holds = Holds::default();
         let steam_down = pad_frame(Buttons::STEAM, Buttons::STEAM, Buttons::empty());
-        assert_eq!(pad_actions(&steam_down, &mut chorded), Vec::new());
+        assert_eq!(pad_actions(&steam_down, &mut holds), Vec::new());
 
         let with_view = pad_frame(
             Buttons::STEAM.union(Buttons::VIEW),
@@ -2948,60 +3102,113 @@ mod tests {
             Buttons::empty(),
         );
         assert_eq!(
-            pad_actions(&with_view, &mut chorded),
+            pad_actions(&with_view, &mut holds),
             vec![Action::SteamOverlay]
         );
-        assert!(chorded, "the hold has been spent");
+        assert!(holds.guide, "the hold has been spent");
 
-        let steam_up = pad_frame(Buttons::VIEW, Buttons::empty(), Buttons::STEAM);
-        assert_eq!(pad_actions(&steam_up, &mut chorded), Vec::new());
-        assert!(!chorded);
-
-        // View on its own is the search, and nothing else: the chord is what
-        // it is a modifier *for* rather than what it is.
-        let view_only = pad_frame(Buttons::VIEW, Buttons::VIEW, Buttons::empty());
-        assert_eq!(
-            pad_actions(&view_only, &mut chorded),
-            vec![Action::Search]
-        );
-
-        // And the keyboard is still reachable while both are held: `X` with
-        // View is that chord wherever Steam happens to be — and the press that
-        // spells it is not also a search.
-        let with_x = pad_frame(
-            Buttons::STEAM.union(Buttons::VIEW).union(Buttons::X),
-            Buttons::X,
+        // Both buttons let go: the overlay was the whole of what they spelled,
+        // and View's own press is not also answered with the search.
+        let up = pad_frame(
             Buttons::empty(),
+            Buttons::empty(),
+            Buttons::STEAM.union(Buttons::VIEW),
         );
-        assert_eq!(pad_actions(&with_x, &mut chorded), vec![Action::Keyboard]);
+        assert_eq!(pad_actions(&up, &mut holds), Vec::new());
+        assert!(!holds.guide);
+    }
 
-        // The same when both halves land in one frame, which is all the two
-        // presses ever share.
+    /// View on its own is the search — answered when it comes back up, because
+    /// the press has to wait and see whether `X` joins it. See [`Holds`].
+    #[test]
+    fn the_pads_view_alone_searches_when_it_comes_back_up() {
+        let mut holds = Holds::default();
+        let down = pad_frame(Buttons::VIEW, Buttons::VIEW, Buttons::empty());
+        assert_eq!(
+            pad_actions(&down, &mut holds),
+            Vec::new(),
+            "not on the way down"
+        );
+
+        let up = pad_frame(Buttons::empty(), Buttons::empty(), Buttons::VIEW);
+        assert_eq!(pad_actions(&up, &mut holds), vec![Action::Search]);
+    }
+
+    /// The keyboard chord works whichever half goes down first, and whether or
+    /// not the two land in one frame: the hold remembers the half that is
+    /// already down, so the chord is the two presses together rather than the
+    /// order they happened in.
+    #[test]
+    fn the_pads_keyboard_chord_works_whichever_half_comes_first() {
+        // Both halves in one frame, which is all the two presses ever share
+        // when a hand presses them together.
+        let mut holds = Holds::default();
         let both_at_once = pad_frame(
             Buttons::VIEW.union(Buttons::X),
             Buttons::VIEW.union(Buttons::X),
             Buttons::empty(),
         );
         assert_eq!(
-            pad_actions(&both_at_once, &mut chorded),
+            pad_actions(&both_at_once, &mut holds),
             vec![Action::Keyboard]
         );
+        let up = pad_frame(
+            Buttons::empty(),
+            Buttons::empty(),
+            Buttons::VIEW.union(Buttons::X),
+        );
+        assert_eq!(pad_actions(&up, &mut holds), Vec::new());
+
+        // View first, `X` second.
+        let mut holds = Holds::default();
+        let view_down = pad_frame(Buttons::VIEW, Buttons::VIEW, Buttons::empty());
+        assert_eq!(pad_actions(&view_down, &mut holds), Vec::new());
+        let with_x = pad_frame(
+            Buttons::VIEW.union(Buttons::X),
+            Buttons::X,
+            Buttons::empty(),
+        );
+        assert_eq!(pad_actions(&with_x, &mut holds), vec![Action::Keyboard]);
+        let up = pad_frame(
+            Buttons::empty(),
+            Buttons::empty(),
+            Buttons::VIEW.union(Buttons::X),
+        );
+        assert_eq!(pad_actions(&up, &mut holds), Vec::new());
+
+        // And `X` first, View second: the same chord, and neither half's own
+        // press is answered on the way.
+        let mut holds = Holds::default();
+        let x_down = pad_frame(Buttons::X, Buttons::X, Buttons::empty());
+        assert_eq!(pad_actions(&x_down, &mut holds), Vec::new());
+        let with_view = pad_frame(
+            Buttons::X.union(Buttons::VIEW),
+            Buttons::VIEW,
+            Buttons::empty(),
+        );
+        assert_eq!(pad_actions(&with_view, &mut holds), vec![Action::Keyboard]);
+        let up = pad_frame(
+            Buttons::empty(),
+            Buttons::empty(),
+            Buttons::VIEW.union(Buttons::X),
+        );
+        assert_eq!(pad_actions(&up, &mut holds), Vec::new());
     }
 
     /// A tap of the guide button on its own still opens the overlay, which is
     /// the whole reason a user can get back out of a game.
     #[test]
     fn the_pads_guide_button_opens_the_overlay_when_it_comes_back_up() {
-        let mut chorded = false;
+        let mut holds = Holds::default();
         let down = pad_frame(Buttons::STEAM, Buttons::STEAM, Buttons::empty());
-        assert_eq!(pad_actions(&down, &mut chorded), Vec::new());
+        assert_eq!(pad_actions(&down, &mut holds), Vec::new());
 
         let up = pad_frame(Buttons::empty(), Buttons::empty(), Buttons::STEAM);
-        assert_eq!(pad_actions(&up, &mut chorded), vec![Action::Guide]);
+        assert_eq!(pad_actions(&up, &mut holds), vec![Action::Guide]);
 
         // Including a tap short enough that both edges land in one poll.
         let tapped = pad_frame(Buttons::empty(), Buttons::STEAM, Buttons::STEAM);
-        assert_eq!(pad_actions(&tapped, &mut chorded), vec![Action::Guide]);
+        assert_eq!(pad_actions(&tapped, &mut holds), vec![Action::Guide]);
     }
 
     /// The bumper on its own is untouched by the chord: it is how a session
@@ -3009,20 +3216,24 @@ mod tests {
     /// than the chord is.
     #[test]
     fn the_pads_bumper_alone_still_moves_between_displays() {
-        let mut chorded = false;
+        let mut holds = Holds::default();
         let bumper = pad_frame(Buttons::R1, Buttons::R1, Buttons::empty());
-        assert_eq!(pad_actions(&bumper, &mut chorded), vec![Action::NextScreen]);
-        assert!(!chorded);
+        assert_eq!(
+            pad_actions(&bumper, &mut holds),
+            vec![Action::NextScreen]
+        );
+        assert!(!holds.guide);
     }
 
-    /// `X` is not a table row at all: what it means depends on whether `View`
-    /// is held with it, which is the one thing a table lookup cannot see. See
-    /// [`the_pads_left_face_button_is_who_is_on_steam`]. `View` itself is a row
-    /// — the search — and only the two chords spend it.
+    /// `X` and `View` are not table rows at all: what each of them means
+    /// depends on whether the other is held with it, which is the one thing a
+    /// table lookup cannot see. See
+    /// [`the_pads_left_face_button_is_who_is_on_steam`] and
+    /// [`the_pads_view_alone_searches_when_it_comes_back_up`].
     #[test]
-    fn the_pads_chord_halves_do_nothing_apart() {
+    fn the_pads_chord_halves_are_not_table_rows() {
         assert_eq!(pad_action(Buttons::X), None);
-        assert_eq!(pad_action(Buttons::VIEW), Some(Action::Search));
+        assert_eq!(pad_action(Buttons::VIEW), None);
         // Nor does the left stick press, which means nothing to this shell at
         // all. The right one is the videos floating over the guide, and is the
         // same button on this pad as on every other, which is the whole of why
@@ -3031,7 +3242,9 @@ mod tests {
         assert_eq!(pad_action(Buttons::R3), Some(Action::Floating));
     }
 
-    /// `X` alone raises the friends panel, on this pad as on every other.
+    /// `X` alone raises the friends panel, on this pad as on every other — when
+    /// it comes back up, for the reason View's own press does: the hold has to
+    /// wait and see whether the other half joins it.
     ///
     /// The regression this was written for: the left-hand face button reached
     /// nothing on a mapped pad and raised the *context menu* on an unmapped
@@ -3040,22 +3253,38 @@ mod tests {
     /// the one thing a legend must never be. See `ui::start_hints`.
     #[test]
     fn the_pads_left_face_button_is_who_is_on_steam() {
-        let mut chorded = false;
+        let mut holds = Holds::default();
         let x = pad_frame(Buttons::X, Buttons::X, Buttons::empty());
-        assert_eq!(pad_actions(&x, &mut chorded), vec![Action::Friends]);
-        assert!(!chorded, "nothing was spelled on the guide button");
+        assert_eq!(
+            pad_actions(&x, &mut holds),
+            Vec::new(),
+            "not on the way down"
+        );
+        let up = pad_frame(Buttons::empty(), Buttons::empty(), Buttons::X);
+        assert_eq!(pad_actions(&up, &mut holds), vec![Action::Friends]);
+        assert!(!holds.guide, "nothing was spelled on the guide button");
 
-        // And with View held it is the board instead, which is the whole
-        // reason this is not a `PAD_ACTIONS` row.
+        // And with View held it is the board instead — with the View press that
+        // began the hold answered with nothing, since the chord is what it
+        // turned out to be half of.
+        let mut holds = Holds::default();
+        let view_down = pad_frame(Buttons::VIEW, Buttons::VIEW, Buttons::empty());
+        assert_eq!(pad_actions(&view_down, &mut holds), Vec::new());
         let with_view = pad_frame(
             Buttons::VIEW.union(Buttons::X),
             Buttons::X,
             Buttons::empty(),
         );
         assert_eq!(
-            pad_actions(&with_view, &mut chorded),
+            pad_actions(&with_view, &mut holds),
             vec![Action::Keyboard]
         );
+        let up = pad_frame(
+            Buttons::empty(),
+            Buttons::empty(),
+            Buttons::VIEW.union(Buttons::X),
+        );
+        assert_eq!(pad_actions(&up, &mut holds), Vec::new());
 
         // The same press on the pads GilRs reads, under both of its namings
         // and under none at all. One button, one screen, whatever the pad.
@@ -3254,6 +3483,41 @@ mod hardware_tests {
         Ok((pad, node))
     }
 
+    /// A pad with the keyboard chord's two halves on it — Select and the
+    /// left-hand face button — under ids of the caller's choosing, and the
+    /// face buttons GilRs insists on before it will read anything at all.
+    fn make_chord_pad(name: &str, id: InputId) -> std::io::Result<(VirtualDevice, PathBuf)> {
+        let keys: AttributeSet<KeyCode> = [
+            KeyCode::BTN_SOUTH,
+            KeyCode::BTN_EAST,
+            // The left-hand face button under the kernel's legacy names, which
+            // is what a pad the mapping database has never heard of is read
+            // by. See [`is_middle_face`].
+            KeyCode::BTN_NORTH,
+            KeyCode::BTN_SELECT,
+        ]
+        .into_iter()
+        .collect();
+        let mut pad = VirtualDevice::builder()?
+            .name(name)
+            .input_id(id)
+            .with_keys(&keys)?
+            .with_absolute_axis(&stick(AbsoluteAxisCode::ABS_X))?
+            .with_absolute_axis(&stick(AbsoluteAxisCode::ABS_Y))?
+            .build()?;
+        let node = pad
+            .enumerate_dev_nodes_blocking()?
+            .flatten()
+            .find(|node| {
+                node.file_name()
+                    .is_some_and(|name| name.as_encoded_bytes().starts_with(b"event"))
+            })
+            .ok_or_else(|| {
+                std::io::Error::new(ErrorKind::NotFound, "the test pad never got a device node")
+            })?;
+        Ok((pad, node))
+    }
+
     /// The shell's controller input on this GilRs and nothing else: no Steam
     /// Controller driver and no guard, which would go looking for real pads.
     fn reading_only(gilrs: Gilrs) -> ControllerInput {
@@ -3264,7 +3528,7 @@ mod hardware_tests {
             triggers_held: (false, false),
             pad: SteamPad::new(false),
             guard: PadGuard::new(false),
-            guide_chorded: false,
+            holds: Holds::default(),
             last_touched: None,
             taken: Taken::default(),
             raw_buttons_held: false,
@@ -3602,6 +3866,111 @@ mod hardware_tests {
         assert_eq!(
             answered, 2,
             "past the window both are answered: {first:?} then {second:?}"
+        );
+    }
+
+    /// The keyboard chord is the keyboard and nothing else, however it is
+    /// spelled.
+    ///
+    /// Select is the search on its own and the left-hand face button is the
+    /// friends list on its own, and a press of one while the other is held is
+    /// neither of those: it is the board. This is issue #50's second half, made
+    /// in `uinput` — a chord that answered both halves on the way down could
+    /// show the board and then put it away again, and the search the first half
+    /// raised was spent before the second half arrived.
+    #[test]
+    fn the_keyboard_chord_is_the_keyboard_and_not_two_presses() {
+        if !uinput_is_available() {
+            crate::skipped("/dev/uinput cannot be opened here");
+            return;
+        }
+        let _guard = crate::pad_guard::serial();
+        let _driver = crate::steam_hid::serial();
+        const NAME: &str = "LineXinBar Test Chord";
+        let (mut pad, node) = make_chord_pad(
+            NAME,
+            InputId::new(BusType::BUS_USB, 0x9a7e, 0x4d24, 0x0001),
+        )
+        .expect("a test pad can be made");
+
+        let deadline = Instant::now() + PATIENCE;
+        let mut gilrs = loop {
+            if std::fs::File::open(&node).is_ok() {
+                if let Ok(gilrs) = Gilrs::new() {
+                    let seen = |name: &str| gilrs.gamepads().any(|(_, pad)| pad.os_name() == name);
+                    if seen(NAME) {
+                        break gilrs;
+                    }
+                }
+            }
+            if Instant::now() >= deadline {
+                crate::skipped("the test pad never reached GilRs");
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        settle(&mut gilrs);
+
+        let mut input = reading_only(gilrs);
+        let started = Instant::now();
+        let edge = |pad: &mut VirtualDevice, key: KeyCode, down: i32| {
+            pad.emit(&[*KeyEvent::new(key, down)])
+                .expect("the test pad can press and let go");
+        };
+        let drain = |input: &mut ControllerInput, how_long: Duration| {
+            let mut actions = Vec::new();
+            let until = Instant::now() + how_long;
+            while Instant::now() < until {
+                actions.extend(input.poll(started.elapsed(), true).actions);
+                std::thread::sleep(POLL_INTERVAL);
+            }
+            actions
+        };
+        // The shell reads every pad on the machine, and the tests beside this
+        // one make their own: a direction from a leftover one is noise here,
+        // for the reason the neighbouring test counts its own action rather
+        // than asserting the lot. What this is about is the three the chord's
+        // two buttons can be.
+        let chord_actions = |actions: Vec<Action>| {
+            actions
+                .into_iter()
+                .filter(|action| {
+                    matches!(action, Action::Keyboard | Action::Search | Action::Friends)
+                })
+                .collect::<Vec<_>>()
+        };
+        // A hand spelling the chord holds the first half while it presses the
+        // second, and the two presses are far enough apart to be polls of
+        // their own — which is the whole difference between a chord and two
+        // presses that happen to be close together.
+        let mut spelled = Vec::new();
+        edge(&mut pad, KeyCode::BTN_SELECT, 1);
+        spelled.extend(drain(&mut input, Duration::from_millis(80)));
+        edge(&mut pad, KeyCode::BTN_NORTH, 1);
+        spelled.extend(drain(&mut input, Duration::from_millis(80)));
+        edge(&mut pad, KeyCode::BTN_NORTH, 0);
+        spelled.extend(drain(&mut input, Duration::from_millis(80)));
+        edge(&mut pad, KeyCode::BTN_SELECT, 0);
+        spelled.extend(drain(&mut input, Duration::from_millis(150)));
+        assert_eq!(
+            chord_actions(spelled),
+            vec![Action::Keyboard],
+            "the chord is the keyboard once, not a search put away by its other half"
+        );
+
+        // And each half on its own, which is what the chord's two buttons are
+        // when nothing is held with them: the search, and the friends list.
+        edge(&mut pad, KeyCode::BTN_SELECT, 1);
+        edge(&mut pad, KeyCode::BTN_SELECT, 0);
+        assert_eq!(
+            chord_actions(drain(&mut input, Duration::from_millis(150))),
+            vec![Action::Search]
+        );
+        edge(&mut pad, KeyCode::BTN_NORTH, 1);
+        edge(&mut pad, KeyCode::BTN_NORTH, 0);
+        assert_eq!(
+            chord_actions(drain(&mut input, Duration::from_millis(150))),
+            vec![Action::Friends]
         );
     }
 

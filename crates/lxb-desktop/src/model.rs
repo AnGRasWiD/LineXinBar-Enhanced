@@ -185,7 +185,8 @@ pub enum Action {
     /// own. Somebody holding a pad who wants to look a game up should not have
     /// to know that the way to a search is the way to raise a keyboard — and
     /// the keyboard's own button is a chord, which is one thing more to know
-    /// than a search should cost. `View` on the pad, `/` on a keyboard.
+    /// than a search should cost. `Select`/`View` on the pad, `/` on a
+    /// keyboard.
     ///
     /// Deliberately *not* honoured from outside, for the reason
     /// [`Action::Menu`] is not: it is one of the shell's own screens, and while

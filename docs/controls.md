@@ -540,12 +540,15 @@ and `Y` on a Nintendo one — the same button in all three cases. Select is
 likewise Back, View, Share, Create or `−` depending on whose pad it is, which
 is why the corner hint draws both rather than naming either.
 
-Select does nothing by itself: it is a modifier, and only a modifier. A
-modifier that also opened the menu would make the chord two things at once —
-the menu would appear behind the keyboard, and since the menu closes the board,
-the face button after it could only ever be opening one afresh, so the chord
-could show the keyboard but never hide it. The menu keeps the guide button,
-`B` from the bar, and the compositor's own binding.
+Both buttons are worth something on their own: Select raises the search of the
+whole bar, and the left-hand face button opens the friends list. Neither is
+answered when it goes down, though, because either may still turn out to be
+half of the keyboard chord: the press waits until the other half has had its
+chance, and a press that turns out to be one button alone is answered when it
+comes back up. A chord that answered both halves as they went down could show
+the keyboard and then put it away again with the other half — which is what it
+used to do, and what issue #50 was about. The menu keeps the guide button, `B`
+from the bar, and the compositor's own binding.
 
 It rises through the display's bottom edge rather than fading in, and leaves
 the same way, on the same quarter second. A keyboard that appeared on the spot
