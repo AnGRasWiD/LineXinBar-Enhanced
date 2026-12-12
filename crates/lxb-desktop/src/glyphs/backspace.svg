@@ -1,0 +1,23 @@
+<!--
+  The backspace mark: the arrow-with-a-cross every keypad and every phone
+  prints on the key that takes the last character back.
+
+  Bare, with no cap round it, because the key it is drawn on *is* the cap —
+  see key-backspace-on-a-keypad, which is the keypad's own key. The mark is
+  the one thing on it, so it takes the room a word would have.
+
+  Stroked rather than filled, at the weight key-escape.svg is set at: the
+  cross has to stay open at the size a keypad draws it, and an outline taken
+  from a typeface would close it up.
+
+  lxb:shape — the material is computed from this outline. See
+  category-games.svg, which is where it is explained.
+-->
+
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <g fill="none" stroke="#fff" stroke-width="1.6"
+     stroke-linecap="round" stroke-linejoin="round">
+    <path d="M10.2 6.4h8.2a1.6 1.6 0 0 1 1.6 1.6v8a1.6 1.6 0 0 1-1.6 1.6h-8.2L4.6 12z"/>
+    <path d="m11.9 9.8 4.4 4.4M16.3 9.8l-4.4 4.4"/>
+  </g>
+</svg>

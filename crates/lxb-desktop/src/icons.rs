@@ -122,6 +122,11 @@ pub const KEY_P: &str = "lxb:key-p";
 /// `/`, the key every program that searches anything opens its search with.
 /// See key-slash.svg.
 pub const KEY_SLASH: &str = "lxb:key-slash";
+/// The two marks a number pad prints on its bottom row, drawn on the shell's
+/// own keypad rather than lettered — the key is the cap, so the mark takes the
+/// room a word would have. See backspace.svg and return.svg.
+pub const BACKSPACE: &str = "lxb:backspace";
+pub const RETURN: &str = "lxb:return";
 /// The four arrow keys of the on-screen keyboard.
 ///
 /// Drawn rather than lettered because Roboto — which the shell bundles so it
@@ -1003,7 +1008,7 @@ pub fn letter_mark(letter: char) -> Option<&'static str> {
 /// has these whatever is installed on the machine — which is what the
 /// quick-settings bars are *for* — and they are still drawings, editable in
 /// anything that opens an SVG rather than in a string literal.
-pub const BUILTIN: [(&str, &str); 164] = [
+pub const BUILTIN: [(&str, &str); 166] = [
     (VOLUME, include_str!("glyphs/volume.svg")),
     (VOLUME_MUTED, include_str!("glyphs/volume-muted.svg")),
     (BRIGHTNESS, include_str!("glyphs/brightness.svg")),
@@ -1047,6 +1052,8 @@ pub const BUILTIN: [(&str, &str); 164] = [
     (KEY_SHIFT, include_str!("glyphs/key-shift.svg")),
     (KEY_P, include_str!("glyphs/key-p.svg")),
     (KEY_SLASH, include_str!("glyphs/key-slash.svg")),
+    (BACKSPACE, include_str!("glyphs/backspace.svg")),
+    (RETURN, include_str!("glyphs/return.svg")),
     (ARROW_LEFT, include_str!("glyphs/arrow-left.svg")),
     (ARROW_DOWN, include_str!("glyphs/arrow-down.svg")),
     (ARROW_UP, include_str!("glyphs/arrow-up.svg")),
@@ -2966,7 +2973,7 @@ pub(crate) mod tests {
     fn every_built_in_glyph_ships_and_draws_something() {
         assert_eq!(
             BUILTIN.len(),
-            164,
+            166,
             "a speaker, a struck-out one, a sun, a note, the three transport \
              buttons and the second face of the middle one, a stick pointer, a \
              mixer, a \
@@ -2976,7 +2983,9 @@ pub(crate) mod tests {
              the fifth being the Shift the friends panel is raised with, the \
              sixth the bare P the floating video is reached by, the seventh the \
              F10 the menu is raised with on a keyboard and the eighth the slash \
-             the bar is searched with — four arrows, a \
+             the bar is searched with — and the two bare marks the keypad's own \
+             bottom row carries, the backspace arrow and the return arrow — \
+             four arrows, a \
              keyboard folding away, a power \
              symbol, one per column of the category row — the open carton with \
              an arrow coming down into it that Software wears and the head of \
@@ -3124,6 +3133,8 @@ pub(crate) mod tests {
                 KEY_SHIFT,
                 KEY_P,
                 KEY_SLASH,
+                BACKSPACE,
+                RETURN,
                 ARROW_LEFT,
                 ARROW_DOWN,
                 ARROW_UP,

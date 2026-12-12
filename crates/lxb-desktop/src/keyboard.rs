@@ -384,13 +384,16 @@ impl Shape {
     /// How much bigger than the alphabet board's keys this board's are drawn.
     ///
     /// The keypad has three keys to a row where the alphabet board has
-    /// fifteen, so each of them can be twice the size and still leave the
+    /// fifteen, so each of them can be half as large again and still leave the
     /// display most of its width — which is what a number pad under a thumb
-    /// wants. See `ui::board_scale`, which is where the two sizes meet.
+    /// wants, and small enough that the panel above it keeps its rows. See
+    /// `ui::board_scale`, which is where the two sizes meet.
     pub fn key_scale(self) -> f32 {
         match self {
             Shape::Full => 1.0,
-            Shape::Digits => 2.0,
+            // A third smaller than twice the alphabet board's keys, which is
+            // where a thumb from across a room and the panel over it agree.
+            Shape::Digits => 4.0 / 3.0,
         }
     }
 
@@ -511,6 +514,11 @@ pub enum Key {
     /// printed on it: Esc, Tab, Enter, Back, Space, and the twelve function
     /// keys.
     Named(&'static str, Stroke),
+    /// A key that types one fixed thing and is drawn rather than lettered: the
+    /// keypad's Back and Enter, which carry the two marks every number pad
+    /// prints on them — see [`icons::BACKSPACE`] and [`icons::RETURN`] — and
+    /// have no room to spell a word under a thumb anyway.
+    Icon(&'static str, Stroke),
     /// An arrow key, drawn rather than lettered.
     Arrow(Arrow),
     /// Shift: armed for one character, and locking on a second press.
@@ -556,7 +564,7 @@ impl Key {
         match self {
             Key::Char(cap) => cap.printed(level),
             Key::Named(cap, _) => cap.to_string(),
-            Key::Arrow(_) | Key::Close => String::new(),
+            Key::Arrow(_) | Key::Icon(..) | Key::Close => String::new(),
             Key::Shift => "Shift".to_string(),
             Key::Caps => "Caps".to_string(),
             Key::Ctrl => "Ctrl".to_string(),
@@ -574,6 +582,7 @@ impl Key {
     pub fn glyph(self) -> Option<&'static str> {
         match self {
             Key::Arrow(arrow) => Some(arrow.glyph()),
+            Key::Icon(name, _) => Some(name),
             Key::Close => Some(icons::KEYBOARD_HIDE),
             _ => None,
         }
@@ -970,7 +979,7 @@ impl Board {
                 Press::Shifted
             }
             Key::Close => Press::Close,
-            Key::Named(_, stroke) => {
+            Key::Named(_, stroke) | Key::Icon(_, stroke) => {
                 self.spend();
                 Press::Type(stroke)
             }
@@ -1111,12 +1120,9 @@ fn digit_spans(row: usize) -> Vec<(Key, f32)> {
         1 => vec![digit('4'), digit('5'), digit('6')],
         2 => vec![digit('7'), digit('8'), digit('9')],
         _ => vec![
-            (
-                Key::Named(crate::i18n::text("shell-back"), Stroke::BACKSPACE),
-                1.0,
-            ),
+            (Key::Icon(icons::BACKSPACE, Stroke::BACKSPACE), 1.0),
             digit('0'),
-            (Key::Named("Enter", Stroke::ENTER), 1.0),
+            (Key::Icon(icons::RETURN, Stroke::ENTER), 1.0),
         ],
     }
 }
@@ -1201,7 +1207,7 @@ fn alphabet() -> Vec<Stroke> {
                 // whenever the board is, so it costs nothing on a layout that
                 // uses two of them.
                 Key::Char(cap) => cap.strokes().for_each(&mut push),
-                Key::Named(_, stroke) => push(stroke),
+                Key::Named(_, stroke) | Key::Icon(_, stroke) => push(stroke),
                 Key::Arrow(arrow) => push(arrow.stroke()),
                 // The keys that change what the board does rather than sending
                 // anything — the modifiers go as a mask alongside the next
@@ -2647,7 +2653,8 @@ mod tests {
                         cap.at(Level::Plain),
                         Some(Stroke::Char(digit)) if digit.is_ascii_digit()
                     ),
-                    Key::Named(_, Stroke::BACKSPACE | Stroke::ENTER) => true,
+                    Key::Named(_, Stroke::BACKSPACE | Stroke::ENTER)
+                    | Key::Icon(_, Stroke::BACKSPACE | Stroke::ENTER) => true,
                     _ => false,
                 };
                 assert!(usable, "{key:?} is on a board that takes four digits");
@@ -3200,7 +3207,7 @@ mod tests {
             for key in row_keys(row) {
                 let wanted: Vec<Stroke> = match key {
                     Key::Char(cap) => cap.strokes().collect(),
-                    Key::Named(_, stroke) => vec![stroke],
+                    Key::Named(_, stroke) | Key::Icon(_, stroke) => vec![stroke],
                     Key::Arrow(arrow) => vec![arrow.stroke()],
                     Key::Shift | Key::Caps | Key::Ctrl | Key::Alt | Key::AltGr | Key::Close => {
                         vec![]
@@ -3495,7 +3502,7 @@ mod tests {
                 for key in row_keys(row) {
                     let strokes: Vec<Stroke> = match key {
                         Key::Char(cap) => cap.strokes().collect(),
-                        Key::Named(_, stroke) => vec![stroke],
+                        Key::Named(_, stroke) | Key::Icon(_, stroke) => vec![stroke],
                         Key::Arrow(arrow) => vec![arrow.stroke()],
                         Key::Shift | Key::Caps | Key::Ctrl | Key::Alt | Key::AltGr | Key::Close => {
                             vec![]

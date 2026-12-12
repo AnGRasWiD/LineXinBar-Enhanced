@@ -29551,32 +29551,43 @@ mod tests {
 
         let scene = board(1920.0, 1080.0, &model);
         let caps: Vec<String> = scene.texts.iter().map(|t| t.content.clone()).collect();
-        for wanted in [
-            "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "Back", "Enter",
-        ] {
+        for wanted in ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"] {
             assert!(caps.contains(&wanted.to_string()), "no {wanted} key");
         }
         assert_eq!(
             caps.len(),
-            12,
-            "the keypad is twelve keys and no others: {caps:?}"
+            10,
+            "the keypad is ten digits and two drawn marks: {caps:?}"
         );
         for unwanted in [
-            "q", "a", "z", "Esc", "F1", "Tab", "Caps", "Shift", "Ctrl", "Alt", "Space",
+            "q", "a", "z", "Esc", "F1", "Tab", "Caps", "Shift", "Ctrl", "Alt", "Space", "Back",
+            "Enter",
         ] {
             assert!(
                 !caps.contains(&unwanted.to_string()),
                 "a {unwanted} key on a board that takes four digits"
             );
         }
-        assert!(
-            !scene.quads.iter().any(is_icon),
-            "the keypad is all caps, with nothing drawn on it"
+        // And the two keys that finish a PIN carry the marks a number pad
+        // prints on them rather than the words: the key is the cap.
+        let drawn: Vec<u32> = scene
+            .quads
+            .iter()
+            .filter(|quad| is_icon(quad))
+            .map(|quad| quad.slot)
+            .collect();
+        assert_eq!(
+            drawn,
+            vec![
+                Named::slot_of(icons::BACKSPACE),
+                Named::slot_of(icons::RETURN)
+            ],
+            "the keypad's Back and Enter are drawn, in that order"
         );
 
         // It is a number pad where the alphabet board is a keyboard: narrower
-        // by half, centred the same way, and with keys twice the size of the
-        // letters' — which is what the room three columns leave is for.
+        // by half, centred the same way, and with keys half again as large as
+        // the letters' — which is what the room three columns leave is for.
         let full = keyboard_panel_rect(keyboard::Shape::Full, 1920.0, 1080.0);
         let digits = keyboard_panel_rect(keyboard::Shape::Digits, 1920.0, 1080.0);
         assert!(
@@ -29595,19 +29606,19 @@ mod tests {
         );
         let digit = keyboard_key_rect(keyboard::Shape::Digits, 1, 1, 1920.0, 1080.0);
         let letter = keyboard_key_rect(keyboard::Shape::Full, 3, 1, 1920.0, 1080.0);
+        let want = keyboard::Shape::Digits.key_scale();
         assert!(
-            (digit[3] - letter[3] * 2.0).abs() < 0.01,
-            "a keypad key is {} tall, not twice the {} a letter gets",
+            (digit[3] - letter[3] * want).abs() < 0.01,
+            "a keypad key is {} tall, not {want} times the {} a letter gets",
             digit[3],
             letter[3]
         );
-        // A little over twice the width, not exactly: the gap between two
-        // keys is the same furniture on both boards and comes out of each key
-        // once, so a key twice as wide as another is a gap wider than twice
-        // its neighbour's width.
+        // A shade over, not exactly: the gap between two keys is the same
+        // furniture on both boards and comes out of each key once, so a key
+        // half again as wide as another is a gap wider than that.
         assert!(
-            digit[2] >= letter[2] * 2.0 - 0.01,
-            "a keypad key is {} wide, not twice the {} a letter gets",
+            digit[2] >= letter[2] * want - 0.01,
+            "a keypad key is {} wide, not {want} times the {} a letter gets",
             digit[2],
             letter[2]
         );
