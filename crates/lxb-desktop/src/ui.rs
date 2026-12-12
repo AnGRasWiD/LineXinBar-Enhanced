@@ -12183,7 +12183,13 @@ pub fn build_keyboard(view: KeyboardView, width: f32, height: f32) -> Scene {
         w: panel_w,
         h: panel_h,
         slot: SOLID_SLOT,
-        color: theme.glass.a(0.52),
+        // Deep enough to hold over anything the board is summoned across. The
+        // guide's sidebar is cut from the same glass at a third of this, and it
+        // can be: it stands over the shell's own screens, which are dark
+        // whatever the wallpaper is doing. The board floats over *applications*
+        // — a white page, a game, whatever is in front — so it has to be dark
+        // on its own rather than dark because of where it is.
+        color: theme.glass.a(0.72),
         radius: PANEL_RADIUS * scale,
         thickness: DEPTH_PANEL * scale,
         behind: view.behind,
@@ -12240,7 +12246,7 @@ pub fn build_keyboard(view: KeyboardView, width: f32, height: f32) -> Scene {
                 w,
                 h,
                 slot: SOLID_SLOT,
-                color: key_fill(&theme, key, latch, focused, pulse),
+                color: key_fill(&theme, key, latch, focused),
                 radius: KEY_RADIUS * keys,
                 corner: SQUIRCLE_CORNER,
                 thickness: DEPTH_CONTROL * scale,
@@ -12298,7 +12304,8 @@ pub fn build_keyboard(view: KeyboardView, width: f32, height: f32) -> Scene {
             // Some keys are drawn rather than lettered: the arrows, because
             // the bundled font has no arrow glyphs and a cap reading "Left" is
             // not an arrow key, and the way out, because a keyboard folding
-            // away is read at a distance that a word is not.
+            // away is read at a distance that a word is not. The mark takes the
+            // same ink as a cap would, from the same fill — see [`key_ink`].
             if let Some(name) = key.glyph() {
                 if let Some(slot) = view.slots.glyph(name) {
                     let mark = h * 0.46;
@@ -12309,7 +12316,7 @@ pub fn build_keyboard(view: KeyboardView, width: f32, height: f32) -> Scene {
                             w: mark,
                             h: mark,
                             slot,
-                            color: theme.text.a(if focused { 1.0 } else { 0.82 }),
+                            color: key_ink(&theme, latch, focused),
                             ..Quad::default()
                         },
                         Some(name),
@@ -12337,7 +12344,7 @@ pub fn build_keyboard(view: KeyboardView, width: f32, height: f32) -> Scene {
                 x,
                 y: y + h * 0.5 - size * 0.66,
                 size,
-                color: theme.text.a(if focused || held { 1.0 } else { 0.82 }),
+                color: key_ink(&theme, latch, focused),
                 bold: focused,
                 max_width: w,
                 align: TextAlign::Center,
@@ -12362,6 +12369,16 @@ pub fn build_keyboard(view: KeyboardView, width: f32, height: f32) -> Scene {
 /// Three things decide it, in this order: whether the key is holding the board
 /// down, whether the cursor is on it, and whether it is a letter.
 ///
+/// **Every fill is dense enough to hold over anything.** The board is summoned
+/// across applications, and a white page is the case that matters: a key that
+/// was a tenth of a pale tint let the page through, so the key was white on
+/// white and the white cap on it could not be read at all. The keys are solid
+/// keycaps now — pale, and never less than half the way there — so what is
+/// under them shows through as a tint rather than as the page, and the caps
+/// written on them are dark ink. That is the one thing about the board that
+/// cannot be a wash: it is the only surface in the shell that stands over
+/// somebody else's window.
+///
 /// **A held key is drawn darker, not brighter.** It used to be a brighter cast
 /// of the accent — the same colour the cursor is drawn in, one step along — so
 /// the two readings competed, and on the selected key the latch was not drawn
@@ -12369,32 +12386,57 @@ pub fn build_keyboard(view: KeyboardView, width: f32, height: f32) -> Scene {
 /// *pressed into* the panel, so that is what it is: the panel's own near-black
 /// glass, and more of it the further down the key is held.
 ///
-/// Locked is twice as dark as armed for one press, which is the distinction
-/// that was missing. They are not degrees of the same thing to the user —
-/// armed is spent by the next letter and locked is not — but they are degrees
-/// of the same thing to the hand, and a key that has to be pressed again to
-/// come back up should look like one.
+/// Locked is a deeper press than armed, which is the distinction that was
+/// missing. They are not degrees of the same thing to the user — armed is spent
+/// by the next letter and locked is not — but they are degrees of the same
+/// thing to the hand, and a key that has to be pressed again to come back up
+/// should look like one.
 fn key_fill(
     theme: &crate::theme::RenderedTheme,
     key: keyboard::Key,
     latch: keyboard::Latch,
     focused: bool,
-    pulse: f32,
 ) -> [f32; 4] {
     match latch {
         // Pressed in, and the cursor standing on it presses it no further —
         // what says the cursor is there is the halo round it and the rim over
         // it, both of which survive a dark fill.
-        keyboard::Latch::Locked => theme.glass.a(0.72),
-        keyboard::Latch::Once => theme.glass.a(0.40),
-        keyboard::Latch::Off if focused => theme.accent.a(0.52 + 0.05 * pulse),
+        keyboard::Latch::Locked => theme.glass.a(0.95),
+        keyboard::Latch::Once => theme.glass.a(0.85),
+        // The key the cursor is on is the lit one, and it is lit *solid*: a
+        // stain of the accent low enough to let a white page through is a key
+        // whose cap is white on near-white. Solid, it is the same colour over
+        // every backdrop — and the breath the fill used to have is the glow's
+        // now, which is the part of the reading that was ever about the light.
+        keyboard::Latch::Off if focused => theme.accent.a(1.0),
         keyboard::Latch::Off if matches!(key, keyboard::Key::Char(..)) => {
-            theme.glass_raised.a(0.10)
+            theme.glass_raised.a(0.55)
         }
         // Everything that is not a letter — the modifiers, the function row,
-        // the arrows — sits a shade darker, so the block a word is typed from
+        // the arrows — is a shade stronger, so the block a word is typed from
         // reads as one thing.
-        keyboard::Latch::Off => theme.glass_raised.a(0.17),
+        keyboard::Latch::Off => theme.glass_raised.a(0.75),
+    }
+}
+
+/// What a key's cap, or the mark drawn on it, is written in — and how solidly.
+///
+/// One rule, read off the fill so that the two can never be chosen against
+/// each other: a pale keycap takes dark ink, and a key holding the board down —
+/// or lit by the cursor — takes the light ink every dark and accent fill in
+/// this shell carries. Dark ink is the theme's own glass, which is nearly
+/// black, and it is what makes the board readable over a white page without the
+/// caps needing a shadow to sit in.
+///
+/// The dark ink is written nearly solid, and that is measured rather than
+/// picked: at four fifths of the way there it is the *key* showing through it
+/// that sets the contrast, and a pale key over a dark page is only pale — the
+/// cap read at three to one until the ink was given the rest of the way.
+fn key_ink(theme: &crate::theme::RenderedTheme, latch: keyboard::Latch, focused: bool) -> [f32; 4] {
+    if latch.is_on() || focused {
+        theme.text.a(1.0)
+    } else {
+        theme.glass.a(0.95)
     }
 }
 
@@ -17573,16 +17615,16 @@ mod tests {
         let theme = theme();
         for latch in [Latch::Once, Latch::Locked] {
             assert_eq!(
-                key_fill(&theme, Key::Shift, latch, true, 0.0),
-                key_fill(&theme, Key::Shift, latch, false, 0.0),
+                key_fill(&theme, Key::Shift, latch, true),
+                key_fill(&theme, Key::Shift, latch, false),
                 "{latch:?} is drawn the same under the cursor as beside it"
             );
         }
         // And an unlatched key still shows the cursor, which is the reading
         // the fill carries the rest of the time.
         assert_ne!(
-            key_fill(&theme, Key::Shift, Latch::Off, true, 0.0),
-            key_fill(&theme, Key::Shift, Latch::Off, false, 0.0)
+            key_fill(&theme, Key::Shift, Latch::Off, true),
+            key_fill(&theme, Key::Shift, Latch::Off, false)
         );
     }
 
@@ -17597,7 +17639,7 @@ mod tests {
         let theme = theme();
         // The panel's own near-black glass, at more of it the further down the
         // key is held.
-        let fill = |latch| key_fill(&theme, Key::Shift, latch, false, 0.0);
+        let fill = |latch| key_fill(&theme, Key::Shift, latch, false);
         let (off, once, locked) = (fill(Latch::Off), fill(Latch::Once), fill(Latch::Locked));
         assert_eq!(once[..3], locked[..3], "both are the panel's glass");
         assert!(
@@ -29593,6 +29635,90 @@ mod tests {
             !shifted.contains(&"q".to_string()),
             "a cap was left unshifted"
         );
+    }
+
+    /// Every fill the board draws holds over whatever is behind it, and every
+    /// cap reads on the fill under it — over a white page and over a dark one
+    /// alike.
+    ///
+    /// A key that was a tenth of a pale tint let the page through: white on
+    /// white, with a white cap on it that could not be read at all. Issue #49.
+    /// The board is summoned across applications, so it has to be legible on
+    /// its own rather than legible because of where it is.
+    #[test]
+    fn the_boards_own_colours_hold_over_anything() {
+        let theme = theme();
+        // The slab first: the largest quad the board draws is the panel, and it
+        // is the guide's own glass at a deeper stain than the sidebar's. The
+        // sidebar can be thinner because it stands over the shell's screens,
+        // which are dark whatever the wallpaper is doing; the board stands over
+        // applications.
+        let scene = board(1920.0, 1080.0, &keyboard::Board::default());
+        let slab = scene
+            .quads
+            .iter()
+            .max_by(|a, b| (a.w * a.h).total_cmp(&(b.w * b.h)))
+            .expect("the board draws its slab");
+        assert!(
+            slab.color[3] >= 0.7,
+            "the slab is {:.2} of the way there: thin enough to wash out",
+            slab.color[3]
+        );
+
+        // Then every key, over every state one can be in, on a white page and
+        // on a dark one. What the backdrop is showing through a fill is what
+        // the shader stains it with: `fill` over `backdrop`, which is the whole
+        // of the key's own colour and enough to read the cap against.
+        let over = |colour: [f32; 4], backdrop: f32| {
+            let mixed = |c: f32| c * colour[3] + backdrop * (1.0 - colour[3]);
+            [mixed(colour[0]), mixed(colour[1]), mixed(colour[2])]
+        };
+        let luminance = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        let contrast = |a: [f32; 3], b: [f32; 3]| {
+            let (lit, dark) = (
+                luminance(a).max(luminance(b)),
+                luminance(a).min(luminance(b)),
+            );
+            (lit + 0.05) / (dark + 0.05)
+        };
+
+        for latch in [
+            keyboard::Latch::Off,
+            keyboard::Latch::Once,
+            keyboard::Latch::Locked,
+        ] {
+            for key in [
+                keyboard::Key::Char(keyboard::Cap::letter('q', 'Q')),
+                keyboard::Key::Shift,
+                keyboard::Key::Close,
+            ] {
+                for focused in [false, true] {
+                    let fill = key_fill(&theme, key, latch, focused);
+                    assert!(
+                        fill[3] >= 0.5,
+                        "{key:?} while {latch:?}, focused={focused}: {:.2} is a wash of the \
+                         page behind it",
+                        fill[3]
+                    );
+                    let ink = key_ink(&theme, latch, focused);
+                    let ink_alpha = ink[3];
+                    for (name, backdrop) in [("a white page", 1.0), ("a dark one", 0.02)] {
+                        let key = over(fill, backdrop);
+                        let cap = [
+                            ink[0] * ink_alpha + key[0] * (1.0 - ink_alpha),
+                            ink[1] * ink_alpha + key[1] * (1.0 - ink_alpha),
+                            ink[2] * ink_alpha + key[2] * (1.0 - ink_alpha),
+                        ];
+                        let ratio = contrast(key, cap);
+                        assert!(
+                            ratio >= 4.0,
+                            "{key:?} while {latch:?}, focused={focused} over {name}: the cap \
+                             reads at {ratio:.1}:1"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     /// The keypad is the ten digits and the two keys that finish a PIN, and it
