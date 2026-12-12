@@ -173,6 +173,8 @@ const LONGEST_NAME: usize = 64;
 /// offer an On that cannot happen. This is the same fact
 /// `NetworkManager.WirelessHardwareEnabled` is for the radio beside it.
 const RFKILL: &str = "/sys/class/rfkill";
+/// The kernel's rfkill device, which is what a soft block is cleared through.
+const RFKILL_DEVICE: &str = "/dev/rfkill";
 
 /// What sort of thing a device is, as far as it says.
 ///
@@ -1367,6 +1369,15 @@ impl Worker {
         match ask {
             Ask::Power { controller, on, report_failure } => {
                 tracing::info!(controller, on, "Bluetooth controller");
+                // **The kernel's soft block goes first.** Setting `Powered`
+                // over one fails with `org.bluez.Error.Failed`, and the switch
+                // reads as one that turns itself back off a couple of seconds
+                // after it is pressed — see [`unblock_bluetooth`]. Nothing is
+                // written to `/dev/rfkill` where nothing is blocked.
+                if on && radio_blocked(&leaf(&controller), "soft") {
+                    let cleared = unblock_bluetooth();
+                    tracing::info!(cleared, "the soft block on Bluetooth");
+                }
                 if !set_property(&bus, &controller, ADAPTER_IFACE, "Powered", Value::Bool(on)) {
                     tracing::warn!(controller, on, "the controller would not be set");
                     if on && report_failure {
@@ -1929,6 +1940,79 @@ fn radio_blocked(interface: &str, kind: &str) -> bool {
     false
 }
 
+/// The index of every Bluetooth switch the kernel has soft-blocked.
+///
+/// `type` is the kernel's own enumeration, where two is Bluetooth, and a
+/// machine can carry more than one switch for the same radio: the controller
+/// itself and a platform switch beside it — an Acer's `acer-bluetooth`, for
+/// instance. A soft block on either one keeps the radio off, so both are the
+/// switch's business.
+fn soft_blocked_switches(root: &std::path::Path) -> Vec<u32> {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let mut blocked = Vec::new();
+    for entry in entries.flatten() {
+        let at = entry.path();
+        let said = |file: &str| {
+            std::fs::read_to_string(at.join(file))
+                .map(|read| read.trim().to_string())
+                .unwrap_or_default()
+        };
+        if said("type") != "2" || said("soft") != "1" {
+            continue;
+        }
+        if let Ok(index) = said("idx").parse::<u32>() {
+            blocked.push(index);
+        }
+    }
+    blocked
+}
+
+/// One rfkill change, in the kernel's own struct: index, type, op, soft, hard.
+///
+/// `RFKILL_OP_CHANGE` with both flags clear is "unblock this switch", which is
+/// the whole of what the shell has to say to the kernel here.
+fn unblock_event(index: u32) -> [u8; 8] {
+    let mut event = [0_u8; 8];
+    event[..4].copy_from_slice(&index.to_ne_bytes());
+    event[4] = 2; // RFKILL_TYPE_BLUETOOTH
+    event[5] = 2; // RFKILL_OP_CHANGE
+    event
+}
+
+/// Take the soft block off every Bluetooth switch, through `/dev/rfkill`.
+///
+/// **The one thing BlueZ cannot do for itself**, and the fix for the report
+/// that reads "it shows turned on for a couple of seconds and turns off by
+/// itself". A soft block is the kernel's rather than the service's, so setting
+/// `Powered` over one fails with `org.bluez.Error.Failed` and nothing on the
+/// page says why. The session user has write access to `/dev/rfkill` on the
+/// machines this was reported from, through an ACL; a machine that does not
+/// leaves the failure to be announced exactly as before.
+fn unblock_bluetooth() -> bool {
+    unblock_bluetooth_at(
+        std::path::Path::new(RFKILL),
+        std::path::Path::new(RFKILL_DEVICE),
+    )
+}
+
+fn unblock_bluetooth_at(root: &std::path::Path, device: &std::path::Path) -> bool {
+    let blocked = soft_blocked_switches(root);
+    if blocked.is_empty() {
+        return true;
+    }
+    let Ok(mut file) = std::fs::OpenOptions::new().write(true).open(device) else {
+        return false;
+    };
+    for index in blocked {
+        if std::io::Write::write_all(&mut file, &unblock_event(index)).is_err() {
+            return false;
+        }
+    }
+    true
+}
+
 // --- talking to BlueZ ------------------------------------------------------
 
 /// One object's interfaces, and every property of each. What BlueZ reports one
@@ -2068,6 +2152,66 @@ mod tests {
         // that guessed would be worse than one that only gives the name.
         assert_eq!(kind_of(None, 0), Kind::Unknown);
         assert_eq!(kind_of(None, 0).title(), None);
+    }
+
+    /// A soft block is the kernel's, and the shell takes it off through
+    /// `/dev/rfkill` before asking BlueZ to power the radio. The report this
+    /// answers is a switch that shows "on" for a couple of seconds and turns
+    /// itself back off, because nothing ever cleared the block underneath it.
+    #[test]
+    fn a_soft_block_is_taken_off_through_the_kernel() {
+        let tree = std::env::temp_dir().join(format!(
+            "lxb-rfkill-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|since| since.subsec_nanos())
+                .unwrap_or_default()
+        ));
+        let said = |at: &std::path::Path, name: &str, value: &str| {
+            std::fs::write(at.join(name), format!("{value}\n")).unwrap()
+        };
+
+        let blocked = tree.join("rfkill0");
+        std::fs::create_dir_all(&blocked).unwrap();
+        said(&blocked, "name", "hci0");
+        said(&blocked, "type", "2");
+        said(&blocked, "idx", "3");
+        said(&blocked, "soft", "1");
+        said(&blocked, "hard", "0");
+        // And two switches that are not the shell's business here: one that is
+        // not Bluetooth at all, and one that is Bluetooth and not blocked.
+        let wireless = tree.join("rfkill1");
+        std::fs::create_dir_all(&wireless).unwrap();
+        said(&wireless, "type", "1");
+        said(&wireless, "idx", "4");
+        said(&wireless, "soft", "1");
+        let open = tree.join("rfkill2");
+        std::fs::create_dir_all(&open).unwrap();
+        said(&open, "type", "2");
+        said(&open, "idx", "5");
+        said(&open, "soft", "0");
+
+        let device = tree.join("device");
+        std::fs::write(&device, "").unwrap();
+        assert!(unblock_bluetooth_at(&tree, &device));
+
+        let written = std::fs::read(&device).unwrap();
+        assert_eq!(written.len(), 8, "one event, in the kernel's own struct");
+        assert_eq!(
+            u32::from_ne_bytes(written[..4].try_into().unwrap()),
+            3,
+            "the blocked switch's own index"
+        );
+        assert_eq!(&written[4..], &[2, 2, 0, 0], "Bluetooth, change, unblocked");
+
+        // Nothing blocked any more: nothing is written at all.
+        said(&blocked, "soft", "0");
+        std::fs::write(&device, "").unwrap();
+        assert!(unblock_bluetooth_at(&tree, &device));
+        assert!(std::fs::read(&device).unwrap().is_empty());
+
+        let _ = std::fs::remove_dir_all(&tree);
     }
 
     fn heard(name: &str, paired: bool, connected: bool, strength: Option<i16>) -> Device {
