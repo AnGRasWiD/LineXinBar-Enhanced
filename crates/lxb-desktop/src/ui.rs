@@ -12389,7 +12389,7 @@ pub fn build_keyboard(view: KeyboardView, width: f32, height: f32) -> Scene {
                             w: mark,
                             h: mark,
                             slot,
-                            color: key_ink(&theme, latch, focused),
+                            color: key_ink(&theme, key, latch, focused),
                             ..Quad::default()
                         },
                         Some(name),
@@ -12417,7 +12417,7 @@ pub fn build_keyboard(view: KeyboardView, width: f32, height: f32) -> Scene {
                 x,
                 y: y + h * 0.5 - size * 0.66,
                 size,
-                color: key_ink(&theme, latch, focused),
+                color: key_ink(&theme, key, latch, focused),
                 bold: focused,
                 max_width: w,
                 align: TextAlign::Center,
@@ -12441,6 +12441,11 @@ pub fn build_keyboard(view: KeyboardView, width: f32, height: f32) -> Scene {
 ///
 /// Three things decide it, in this order: whether the key is holding the board
 /// down, whether the cursor is on it, and whether it is a letter.
+///
+/// The last of the three is a *colour* and not a shade: a letter is a pale cap
+/// and everything else is a dark one, so the two are told apart at a glance
+/// from across a room. It used to be two steps of the same pale tint, which
+/// was a difference only somebody already looking for it could find.
 ///
 /// **Every fill is dense enough to hold over anything.** The board is summoned
 /// across applications, and a white page is the case that matters: a key that
@@ -12474,30 +12479,39 @@ fn key_fill(
         // Pressed in, and the cursor standing on it presses it no further —
         // what says the cursor is there is the halo round it and the rim over
         // it, both of which survive a dark fill.
-        keyboard::Latch::Locked => theme.glass.a(0.95),
-        keyboard::Latch::Once => theme.glass.a(0.85),
+        // Deeper than any resting key, the dark ones included: a key pressed
+        // into the panel has to be seen to go *down*, and a fill that only just
+        // beat the pale key it came from was invisible on the dark ones.
+        keyboard::Latch::Locked => theme.glass.a(0.96),
+        keyboard::Latch::Once => theme.glass.a(0.90),
         // The key the cursor is on is the lit one, and it is lit *solid*: a
         // stain of the accent low enough to let a white page through is a key
         // whose cap is white on near-white. Solid, it is the same colour over
         // every backdrop — and the breath the fill used to have is the glow's
         // now, which is the part of the reading that was ever about the light.
         keyboard::Latch::Off if focused => theme.accent.a(1.0),
+        // The letters — and the digits, which the keypad types the same way —
+        // are the pale caps the board is read by, and the ink on them is dark.
         keyboard::Latch::Off if matches!(key, keyboard::Key::Char(..)) => {
-            theme.glass_raised.a(0.55)
+            theme.glass_raised.a(0.52)
         }
         // Everything that is not a letter — the modifiers, the function row,
-        // the arrows — is a shade stronger, so the block a word is typed from
-        // reads as one thing.
-        keyboard::Latch::Off => theme.glass_raised.a(0.75),
+        // the arrows, the way out — is *dark*, where the letters are pale. Not
+        // a shade more of the same tint, which was a difference nobody could
+        // see across a room, but the panel's own near-black with the light ink
+        // on it: the board reads as two things at a glance — the block a word
+        // is typed from, and the furniture around it — and it is darker for it.
+        keyboard::Latch::Off => theme.glass.a(0.82),
     }
 }
 
 /// What a key's cap, or the mark drawn on it, is written in — and how solidly.
 ///
 /// One rule, read off the fill so that the two can never be chosen against
-/// each other: a pale keycap takes dark ink, and a key holding the board down —
-/// or lit by the cursor — takes the light ink every dark and accent fill in
-/// this shell carries. Dark ink is the theme's own glass, which is nearly
+/// each other: a pale keycap — a letter's, or a digit's — takes dark ink, and a
+/// dark one takes the light ink every dark and accent fill in this shell
+/// carries. Dark means three things: the key is holding the board down, the
+/// cursor is lit on it, or it is not a letter at all. See [`key_fill`]. Dark ink is the theme's own glass, which is nearly
 /// black, and it is what makes the board readable over a white page without the
 /// caps needing a shadow to sit in.
 ///
@@ -12505,8 +12519,16 @@ fn key_fill(
 /// picked: at four fifths of the way there it is the *key* showing through it
 /// that sets the contrast, and a pale key over a dark page is only pale — the
 /// cap read at three to one until the ink was given the rest of the way.
-fn key_ink(theme: &crate::theme::RenderedTheme, latch: keyboard::Latch, focused: bool) -> [f32; 4] {
-    if latch.is_on() || focused {
+fn key_ink(
+    theme: &crate::theme::RenderedTheme,
+    key: keyboard::Key,
+    latch: keyboard::Latch,
+    focused: bool,
+) -> [f32; 4] {
+    // Light ink on everything dark: a key held down, the key the cursor is on,
+    // and every key that is not a letter — see [`key_fill`], which is what
+    // makes those dark.
+    if latch.is_on() || focused || !matches!(key, keyboard::Key::Char(..)) {
         theme.text.a(1.0)
     } else {
         theme.glass.a(0.95)
@@ -29762,7 +29784,13 @@ mod tests {
         ] {
             for key in [
                 keyboard::Key::Char(keyboard::Cap::letter('q', 'Q')),
+                // And a digit, which the keypad types on keys drawn exactly as
+                // a letter's are: the two boards share this colouring, so the
+                // one that is nothing but digits and two icons has to be
+                // checked with the letters it wears their caps with.
+                keyboard::Key::Char(keyboard::Cap::letter('5', '5')),
                 keyboard::Key::Shift,
+                keyboard::Key::Icon(crate::icons::BACKSPACE, keyboard::Stroke::BACKSPACE),
                 keyboard::Key::Close,
             ] {
                 for focused in [false, true] {
@@ -29773,7 +29801,7 @@ mod tests {
                          page behind it",
                         fill[3]
                     );
-                    let ink = key_ink(&theme, latch, focused);
+                    let ink = key_ink(&theme, key, latch, focused);
                     let ink_alpha = ink[3];
                     for (name, backdrop) in [("a white page", 1.0), ("a dark one", 0.02)] {
                         let key = over(fill, backdrop);
