@@ -113,7 +113,7 @@ env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET \
     SDL_AUDIODRIVER=dummy \
     HOME="$scratch_home" XDG_CONFIG_HOME="$scratch_home/.config" DISPLAY="${LXB_SHOT_DISPLAY:-:1}" \
     dbus-run-session -- bash -c '
-        root=$1; socket=$2; lifetime=$3; inside=$4
+        root=$1; socket=$2; lifetime=$3; inside=$4; out=$5
         "$root/target/release/lxb" --backend x11 --outputs "${LXB_SHOT_OUTPUTS:-1}" \
             --window-size "${LXB_SHOT_SIZE:-1280x800}" --socket "$socket" --shell &
         lxb=$!
@@ -127,13 +127,28 @@ env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET \
             # started from instead of a window in the picture being taken, and
             # one nothing below would ever kill.
             #
+            # `LXB_SHOT_X11` is the nested *X* display, read out of the log the
+            # compositor is already writing: it is whatever number was free
+            # when the private XWayland came up, so a client that wants to be
+            # an X11 client in here has to be told rather than guess. An
+            # `xmessage` on the wrong display is a window on the desktop this
+            # was started from, which is the thing the `env -u` above exists to
+            # prevent.
+            #
             # In the background, because the interesting clients are the ones
             # that do not exit on their own. Run in the foreground this waited
             # for a video player to end, which is never, and the run sat past
             # its own lifetime with the compositor still up.
             (
                 sleep 6
-                exec env -u DISPLAY WAYLAND_DISPLAY="$socket" bash -c "$inside"
+                x11=""
+                for _ in $(seq 1 40); do
+                    x11=$(grep -m1 "XWayland ready" "$out/nested.log" 2>/dev/null \
+                        | grep -oE ":[0-9]+" | tail -1)
+                    [[ -n "$x11" ]] && break
+                    sleep 0.25
+                done
+                exec env -u DISPLAY WAYLAND_DISPLAY="$socket" LXB_SHOT_X11="$x11" bash -c "$inside"
             ) &
             client=$!
         fi
@@ -148,7 +163,7 @@ env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET \
         fi
         kill $lxb 2>/dev/null || true
         wait $lxb 2>/dev/null || true
-    ' bash "$root" "$socket" "$lifetime" "$inside" > "$out/nested.log" 2>&1
+    ' bash "$root" "$socket" "$lifetime" "$inside" "$out" > "$out/nested.log" 2>&1
 
 shots=("$scratch_home"/Pictures/Screenshots/*.png)
 if [[ ! -e "${shots[0]}" ]]; then
