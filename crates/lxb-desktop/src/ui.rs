@@ -2314,6 +2314,79 @@ pub enum Typing<'a> {
     Name(&'a str),
 }
 
+/// What has called the white outline off the start screen, and how it is to
+/// get there.
+///
+/// Two kinds, and the difference is who does the moving. A *place* jumps —
+/// the next key on a settled board, the next row of the power dialog — and
+/// the outline is what carries the movement, so a change of place starts a
+/// new flight from where the outline stands. A *carried* destination is
+/// already moving: the lit chip under a panel's cursor is eased by the panel
+/// itself, and the outline rides it exactly, so the frame and the chip are
+/// one thing on the way and cannot come apart.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Away {
+    /// A place that jumps, named so that a change of name is a change of
+    /// place. `kind` tells the boards apart — two of them could otherwise
+    /// number their cells the same — and `index` is the cell within one.
+    Place { id: u64, at: [f32; 4], radius: f32 },
+    /// A place that is already moving, carried by an easing of its own.
+    Carried { at: [f32; 4], radius: f32 },
+}
+
+impl Away {
+    /// A place that jumps — see [`Away::Place`].
+    pub fn place(kind: u8, index: usize, at: [f32; 4], radius: f32) -> Away {
+        Away::Place {
+            id: (kind as u64) << 56 | index as u64,
+            at,
+            radius,
+        }
+    }
+
+    pub fn at(&self) -> [f32; 4] {
+        match self {
+            Away::Place { at, .. } | Away::Carried { at, .. } => *at,
+        }
+    }
+
+    pub fn radius(&self) -> f32 {
+        match self {
+            Away::Place { radius, .. } | Away::Carried { radius, .. } => *radius,
+        }
+    }
+
+    /// Which place this is, where it is one that jumps.
+    pub fn place_id(&self) -> Option<u64> {
+        match self {
+            Away::Place { id, .. } => Some(*id),
+            Away::Carried { .. } => None,
+        }
+    }
+}
+
+/// The same chip for the outline to land on: the selected row's face — or its
+/// button, where the cursor is standing on one — and the radius it is drawn
+/// at.
+///
+/// The pair the menu itself draws its light with, so a white frame that has
+/// arrived and the lit chip under it cannot disagree about their shape.
+pub fn context_menu_chip_frame(
+    width: f32,
+    height: f32,
+    menu: &Menu,
+) -> Option<([f32; 4], f32)> {
+    let at = context_menu_highlight_rect(width, height, menu)?;
+    let scale = guide_scale(height);
+    let index = menu.selected();
+    let radius = match menu.entries().get(index) {
+        Some(entry) if menu.on_aside() => context_aside_radius(entry, scale),
+        Some(entry) => context_chip_radius(entry, at[3], scale),
+        None => at[3] * 0.5,
+    };
+    Some((at, radius))
+}
+
 /// The outline that marks what is chosen, on the sidebar or on a window card.
 /// `at` is the rectangle it is drawn in and `radius` its corner, so it follows
 /// the shape of what it surrounds.

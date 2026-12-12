@@ -7841,6 +7841,19 @@ impl Shell {
             // frame pushed where it is worked out would be under the very key
             // it is marking.
             let mut outline_frame: Option<([f32; 4], f32, f32)> = None;
+            /// What has called the white outline off the start screen, and
+            /// where the frame it becomes is to be drawn.
+            ///
+            /// The one destination that is not on this display's own scene: the
+            /// context menu has a surface of its own, above it — see
+            /// [`Panel::menu`] — and a frame that has landed on one of its rows
+            /// goes there. Drawn into the scene below, it would be under the
+            /// very row it is marking, which is what it was before this.
+            #[derive(Debug, Clone, Copy)]
+            struct CalledAway {
+                away: ui::Away,
+                on_the_menu_surface: bool,
+            }
             // The board on this display, climbing or standing. It is the one
             // thing that is *wanted* before it is ready: the outline stands on
             // the start screen while the keyboard climbs out of the display's
@@ -7862,8 +7875,9 @@ impl Shell {
             // not there to be looked at.
             let called_away = |osk: &keyboard::Osk,
                                dialog: &dialog::Dialog,
-                               guide: &Guide|
-             -> Option<([f32; 4], f32)> {
+                               guide: &Guide,
+                               context_menu: &menu::Menu|
+             -> Option<CalledAway> {
                 if board_here_and_up {
                     // Still climbing: nothing to fly to yet, and nothing behind
                     // it either — the outline waits out the rise on the start
@@ -7872,29 +7886,65 @@ impl Shell {
                         return None;
                     }
                     let (row, column) = osk.board.selected();
-                    return Some(ui::keyboard_key_frame(
+                    let (at, radius) = ui::keyboard_key_frame(
                         osk.board.shape,
                         row,
                         column,
                         width as f32,
                         h,
                         board_arrived,
-                    ));
+                    );
+                    // A place, and named by its cell: the keys do not move of
+                    // their own accord once the board has landed, so a cursor
+                    // that goes from one to the next is a jump the outline has
+                    // to make itself — see [`ui::Away`].
+                    return Some(CalledAway {
+                        away: ui::Away::place(1, row * 256 + column, at, radius),
+                        on_the_menu_surface: false,
+                    });
                 }
                 if guide.power_open() {
+                    let index = guide.power_index();
                     let at = ui::power_dialog_row_rect(
                         width as f32,
                         h,
                         guide.power_items().len(),
-                        guide.power_index(),
+                        index,
                     );
-                    Some((at, at[3] * 0.5))
-                } else if dialog.is_open() {
-                    ui::dialog_button_frame(width as f32, h, dialog, dialog.buttons.selected())
-                } else {
-                    None
+                    return Some(CalledAway {
+                        away: ui::Away::place(2, index, at, at[3] * 0.5),
+                        on_the_menu_surface: false,
+                    });
                 }
+                if dialog.is_open() {
+                    // Carried by the panel's own easing: the chip the cursor
+                    // stands on is glided by the panel, and the frame rides it.
+                    let (target, radius) =
+                        ui::dialog_button_frame(width as f32, h, dialog, dialog.buttons.selected())?;
+                    let at = dialog_highlight.unwrap_or(target);
+                    return Some(CalledAway {
+                        away: ui::Away::Carried { at, radius },
+                        on_the_menu_surface: false,
+                    });
+                }
+                if context_menu.is_open() {
+                    // The same, for the same reason: a menu's light is eased
+                    // between its rows, so the white frame is one with it.
+                    let (target, radius) = ui::context_menu_chip_frame(width as f32, h, context_menu)?;
+                    let at = context_highlight.unwrap_or(target);
+                    return Some(CalledAway {
+                        away: ui::Away::Carried { at, radius },
+                        on_the_menu_surface: true,
+                    });
+                }
+                None
             };
+            // Worked out once for this display: both screens below ask the same
+            // question of it, and the answer carries where the frame it becomes
+            // is to be drawn — see [`CalledAway`].
+            let called = called_away(&self.osk, &self.dialog, &self.guide, &self.context_menu);
+            let outline_on_the_menu_surface =
+                called.is_some_and(|called| called.on_the_menu_surface);
             if menu_here {
                 // The guide is drawn over it, so anything of the bar still
                 // crossing the sidebar has to give way to the panel — wherever
@@ -8061,7 +8111,7 @@ impl Shell {
                     // And then whatever has called it off the start screen.
                     // See `called_away` above and [`Shell::outline_flight`],
                     // which is the journey itself.
-                    let away = called_away(&self.osk, &self.dialog, &self.guide);
+                    let away = called.map(|called| called.away);
                     if let Some((at, radius)) = self.outline.flight(shown, away, dt) {
                         let alpha =
                             (ui::guide_arrival(age) * (1.0 - mix) + mix) * sized(panel.home_linear);
@@ -8085,7 +8135,7 @@ impl Shell {
                 // and grows back out again when that thing goes, taking the
                 // fade with it. See the guide's outline above, which is the
                 // same flight with a start screen that has somewhere to rest.
-                let away = called_away(&self.osk, &self.dialog, &self.guide);
+                let away = called.map(|called| called.away);
                 // Wanted from the moment the board starts climbing, and not
                 // only once its key is a destination: the frame stands on the
                 // start screen for the rise, which is the screen the keyboard
@@ -8361,6 +8411,15 @@ impl Shell {
                     width as f32,
                     height as f32,
                 );
+                // The white frame that has landed on one of the menu's rows
+                // goes on the menu's own surface, which is above this one: a
+                // frame drawn into the scene below would be under the very row
+                // it is marking. See [`CalledAway`].
+                if outline_on_the_menu_surface {
+                    if let Some((at, radius, alpha)) = outline_frame.take() {
+                        menu_scene.quads.push(ui::selection_frame(at, radius, alpha, h));
+                    }
+                }
             }
 
             // The folder a file is being carried to, over the menu whose Copy
@@ -49920,6 +49979,11 @@ struct Outline {
     /// What it is flying to: `None` at rest on the start screen, `Some(true)`
     /// on its way to a key or an answer, `Some(false)` on its way back.
     aim: Option<bool>,
+    /// Which *place* it is standing on, where that place is one that jumps —
+    /// see [`ui::Away::Place`]. A different name starts a new flight from
+    /// where the outline stands, so a cursor that moves from key to key is a
+    /// frame that glides rather than one that appears.
+    place: Option<u64>,
 }
 
 impl Outline {
@@ -49957,17 +50021,29 @@ impl Outline {
     fn flight(
         &mut self,
         resting: Option<([f32; 4], f32)>,
-        away: Option<([f32; 4], f32)>,
+        away: Option<ui::Away>,
         dt: f32,
     ) -> Option<([f32; 4], f32)> {
         let (target, radius) = match (away, resting) {
-            (Some((at, radius)), _) | (None, Some((at, radius))) => (at, radius),
+            (Some(away), _) => (away.at(), away.radius()),
+            (None, Some((at, radius))) => (at, radius),
             (None, None) => {
                 self.aim = None;
+                self.place = None;
                 return None;
             }
         };
         let aim = away.is_some();
+        let place = away.and_then(|away| away.place_id());
+        // A different place than the one it is standing on: a journey starts
+        // from where the outline is, so nothing is ever seen to jump. Only
+        // while it is *away* — called off the start screen for the first time,
+        // it comes from there, which is what the match below is for.
+        if self.aim == Some(true) && place.is_some() && place != self.place {
+            self.from = self.at;
+            self.linear = 0.0;
+        }
+        self.place = place;
         match self.aim {
             // At rest, and called to nothing: the start screen's own frame,
             // wherever it is this frame.
