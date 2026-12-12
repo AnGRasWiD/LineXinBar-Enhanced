@@ -61,13 +61,15 @@ pub struct Quad {
     /// the edge antialiasing a rounded one needs — a hairline rule must stay
     /// a hairline.
     pub radius: f32,
-    /// Which norm the corners are cut to. [`CIRCULAR_CORNER`] is the
-    /// quarter-round arc; [`SQUIRCLE_CORNER`] spreads the same bend out along
-    /// the edges instead of ending it where the arc meets the straight.
+    /// Which norm the corners are cut to. [`SQUIRCLE_CORNER`] spreads the bend
+    /// out along the edges instead of ending it where a quarter-round arc meets
+    /// the straight, which is the corner the user asked for.
     ///
     /// It only says what shape the corner *is*; [`Self::radius`] still says how
     /// far it reaches. The two together are what turn a square quad with a
-    /// half-width radius from a disc into a rounded square.
+    /// half-width radius from a disc into a rounded square — and a quad whose
+    /// radius *is* its half-width is drawn as a circle whatever this says, so a
+    /// disc stays a disc. See `rounded_box` in `shaders.wgsl`.
     pub corner: f32,
     /// Thickness in pixels of an outline instead of a fill: the card frames
     /// and the selection ring, which follow their rounded corners the whole
@@ -232,7 +234,7 @@ impl Default for Quad {
             radius: 0.0,
             // The other field whose zero is wrong: a corner cut to no norm at
             // all is not a shape.
-            corner: CIRCULAR_CORNER,
+            corner: SQUIRCLE_CORNER,
             border: 0.0,
             notch: 0.0,
             thickness: 0.0,
@@ -406,17 +408,19 @@ fn whole(texture: &wgpu::Texture) -> wgpu::TexelCopyTextureInfo<'_> {
     }
 }
 
-/// The corner every rounded rectangle has had since rounded rectangles
-/// existed: a quarter-round arc, which meets the straight edge at a point
-/// where the curvature falls from all of it to none of it at once.
-pub const CIRCULAR_CORNER: f32 = 2.0;
-
-/// A squircle's corner — the fourth-power superellipse. The same bend, spread
-/// out along the edges rather than stopping dead where the arc ends.
+/// A squircle's corner — the superellipse Apple's own corners approximate.
 ///
-/// On a shape whose radius is its own half-width, which is to say on a circle,
-/// this is the whole difference between a disc and a rounded square.
-pub const SQUIRCLE_CORNER: f32 = 4.0;
+/// The same bend, spread out along the edges rather than stopping dead where
+/// the arc ends: for any power above two the curvature meets the straight edge
+/// at zero, so there is no joint for the eye to catch. Measured against the
+/// published analyses of the iOS icon and the MacBook's bezel, the fifth power
+/// is the closest of the simple forms — a fourth-power corner is the textbook
+/// squircle and reads a touch rounder at the size of a button.
+///
+/// It is the default for every rounded rectangle the shell draws, because the
+/// user asked for the corners Apple has rather than a circle pressed against a
+/// square. See `rounded_box` in `shaders.wgsl`, which draws it.
+pub const SQUIRCLE_CORNER: f32 = 5.0;
 
 /// The reserved opaque-white slot used to draw untextured rectangles.
 pub const SOLID_SLOT: u32 = 0;

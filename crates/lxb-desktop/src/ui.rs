@@ -19,7 +19,7 @@
 use crate::apps::{Arriving, Entry, Role, Searched};
 use crate::dialog::{Dialog, Line};
 use crate::gpu::{
-    Cut, Hole, Quad, Text, TextAlign, CIRCULAR_CORNER, GLOW_SLOT, SOLID_SLOT, SQUIRCLE_CORNER,
+    Cut, Hole, Quad, Text, TextAlign, GLOW_SLOT, SOLID_SLOT, SQUIRCLE_CORNER,
 };
 use crate::guide::{self, separator_rows, Bar, Guide, Item, Pane};
 use crate::icons;
@@ -754,16 +754,8 @@ const GLOSS_QUIET: f32 = 0.45;
 /// stand proud as the frostier objects on top.
 const DEPTH_SIDEBAR: f32 = 15.0;
 const FROST_SIDEBAR: f32 = 0.46;
-const GLOSS_SIDEBAR: f32 = 0.66;
-const GLOSS_CALM: f32 = 0.12;
 const CURVE_SIDEBAR: f32 = 1.0;
 const SIDEBAR_STAIN: f32 = 0.38;
-/// The light beneath that glass. These are deliberately quiet; their job is
-/// to give the large face depth and the active palette, not to compete with
-/// the selected control's bloom.
-const SIDEBAR_HEADER_LIGHT: f32 = 0.075;
-const SIDEBAR_FOOT_LIGHT: f32 = 0.04;
-const SIDEBAR_RIM: f32 = 0.10;
 
 /// The pulsing halo outside the selection frame: how many rings approximate
 /// the falloff, and how far apart they sit against the 1080p reference.
@@ -1019,83 +1011,41 @@ pub fn sidebar_panel_rect(width: f32, height: f32) -> [f32; 4] {
     [inset, inset, sidebar_w - inset * 2.0, height - inset * 2.0]
 }
 
-/// The guide's large surface, built as light under glass rather than as one
-/// uniformly frosted block.
+/// The guide's large surface: one slab of glass, and nothing laid on it.
 ///
-/// The two glows are painted first, wholly inside the panel, so the pane
-/// scatters and bends them together with the animated wallpaper. That makes
-/// them part of the material instead of colour sprayed over its face. The
-/// hairline drawn last restores a precise silhouette without pretending the
-/// whole circumference catches the same broad highlight.
-fn sidebar_surface([x, y, w, h]: [f32; 4], scale: f32, behind: f32, fade: f32) -> [Quad; 4] {
+/// It used to be built as light under glass — a glow at the header, another at
+/// the foot, and a hairline rim over the top — and the user asked for the
+/// decorations gone from every panel. What is left is the material itself: the
+/// stain that makes the pane readable, the frost, and the edge the shader bends
+/// the wallpaper through. See `fs_quad`, which no longer reflects either.
+fn sidebar_surface([x, y, w, h]: [f32; 4], scale: f32, behind: f32, fade: f32) -> [Quad; 1] {
     let theme = theme();
-    let header_h = (300.0 * scale).min(h * 0.36);
-    let foot_h = (360.0 * scale).min(h * 0.38);
-    let vertical_inset = 2.0 * scale;
 
-    [
-        Quad {
-            x: x + w * 0.06,
-            y: y + vertical_inset,
-            w: w * 0.88,
-            h: header_h,
-            slot: GLOW_SLOT,
-            color: theme.accent_soft.a(SIDEBAR_HEADER_LIGHT),
-            fade,
-            ..Quad::default()
-        },
-        Quad {
-            x: x + w * 0.10,
-            y: y + h - foot_h - vertical_inset,
-            w: w * 0.80,
-            h: foot_h,
-            slot: GLOW_SLOT,
-            color: theme.accent.a(SIDEBAR_FOOT_LIGHT),
-            fade,
-            ..Quad::default()
-        },
-        Quad {
-            x,
-            y,
-            w,
-            h,
-            slot: SOLID_SLOT,
-            color: theme.glass.a(SIDEBAR_STAIN),
-            radius: PANEL_RADIUS * scale,
-            thickness: DEPTH_SIDEBAR * scale,
-            behind,
-            frost: FROST_SIDEBAR,
-            gloss: GLOSS_SIDEBAR,
-            face_curve: CURVE_SIDEBAR,
-            fade,
-            ..Quad::default()
-        },
-        Quad {
-            x,
-            y,
-            w,
-            h,
-            slot: SOLID_SLOT,
-            color: theme.accent_soft.a(SIDEBAR_RIM),
-            radius: PANEL_RADIUS * scale,
-            border: (1.0 * scale).max(1.0),
-            fade,
-            ..Quad::default()
-        },
-    ]
+    [Quad {
+        x,
+        y,
+        w,
+        h,
+        slot: SOLID_SLOT,
+        color: theme.glass.a(SIDEBAR_STAIN),
+        radius: PANEL_RADIUS * scale,
+        thickness: DEPTH_SIDEBAR * scale,
+        behind,
+        frost: FROST_SIDEBAR,
+        face_curve: CURVE_SIDEBAR,
+        fade,
+        ..Quad::default()
+    }]
 }
 
-/// The same glass without the highlight laid over its top edge, for the small
-/// slabs that stand over the wallpaper — the notifications and the download
-/// cards — where that highlight read as a smear.
-fn calm_surface(rect: [f32; 4], scale: f32, behind: f32, fade: f32) -> [Quad; 4] {
+/// The same glass, cut thinner, for the small slabs that stand over the
+/// wallpaper — the notifications and the download cards.
+fn calm_surface(rect: [f32; 4], scale: f32, behind: f32, fade: f32) -> [Quad; 1] {
     let mut surface = sidebar_surface(rect, scale, behind, fade);
-    surface[0].color[3] = 0.0;
-    surface[2].gloss = GLOSS_CALM;
     // A slab as thick as the sidebar's bends the light along its top edge into
     // a bright band, which on a card this small reads as a smear.
-    surface[2].thickness = 3.0 * scale;
-    surface[2].face_curve = 0.0;
+    surface[0].thickness = 3.0 * scale;
+    surface[0].face_curve = 0.0;
     surface
 }
 
@@ -6962,7 +6912,10 @@ pub fn friends_outline(width: f32, height: f32, open: f32) -> Hole {
     Hole {
         rect: friends_bounds(width, height, open),
         radius: PANEL_RADIUS * guide_scale(height),
-        corner: CIRCULAR_CORNER,
+        // The panel's own glass is cut to the squircle like every other rounded
+        // rectangle now — see `SQUIRCLE_CORNER` — and the cut has to be the
+        // same shape as the curve in front of it.
+        corner: SQUIRCLE_CORNER,
     }
 }
 
@@ -16885,10 +16838,10 @@ fn picker_surface(rect: [f32; 4], scale: f32, behind: f32) -> Vec<Quad> {
         ..Quad::default()
     });
     quads.extend(pane);
-    // The fourth of the five is the slab itself — the ground and the two lights
-    // come before it and its rim after, and none of those is what decides
-    // whether a name can be read off the face.
-    quads[3].frost = PICKER_FROST;
+    // The second of the two is the slab itself — the ground comes before it,
+    // and nothing comes after: what decides whether a name can be read off the
+    // face is the frost on this pane and nothing laid over it.
+    quads[1].frost = PICKER_FROST;
     quads
 }
 
@@ -27942,11 +27895,14 @@ mod tests {
             "clearer than modal glass, while retaining enough frost for labels"
         );
         assert_eq!(panel.behind, 0.8, "bending the wallpaper it is actually on");
-        assert!(panel.gloss > 0.0, "with a lit edge");
-        assert!(
-            panel.face_curve > 0.0,
-            "and a broad reflection over the face, not only its rim"
+        assert_eq!(
+            panel.gloss, 0.0,
+            "and taking no light of its own: the glass no longer reflects"
         );
+        // The bow the large face used to carry is still declared — the tests
+        // that find the column's glass by it are built on that — but the shader
+        // reads it no longer, so nothing of it is drawn.
+        assert!(panel.face_curve > 0.0);
 
         // Floating, not pinned: glass only reads as a layer if what it is laid
         // over runs past it.
@@ -27955,76 +27911,41 @@ mod tests {
         assert!(py + ph < 1080.0);
     }
 
-    /// The atmosphere belongs below the glass, follows the active accent, and
-    /// never becomes another refractive pane stacked over the first one.
+    /// The sidebar is one slab of glass with nothing laid over it. It used to
+    /// be light under glass — a glow at the header, another at the foot, and a
+    /// rim over the top — and the user asked for the decorations gone from
+    /// every panel, so the surface is the material and nothing else.
     #[test]
-    fn the_sidebar_layers_accent_light_under_one_glass_surface() {
+    fn the_sidebar_is_one_slab_with_no_decorations() {
         crate::theme::with_accent("Green", || {
             let rect = sidebar_panel_rect(1920.0, 1080.0);
-            let [header, foot, panel, rim] = sidebar_surface(rect, guide_scale(1080.0), 0.8, 0.7);
-            let active = theme();
+            let [panel] = sidebar_surface(rect, guide_scale(1080.0), 0.8, 0.7);
 
-            assert_eq!(header.slot, GLOW_SLOT);
-            assert_eq!(foot.slot, GLOW_SLOT);
-            assert_eq!(
-                [header.color[0], header.color[1], header.color[2]],
-                active.accent_soft.rgb()
-            );
-            assert_eq!(
-                [foot.color[0], foot.color[1], foot.color[2]],
-                active.accent.rgb()
-            );
-            assert_eq!(header.color[3], SIDEBAR_HEADER_LIGHT);
-            assert_eq!(foot.color[3], SIDEBAR_FOOT_LIGHT);
-            assert_eq!(header.fade, 0.7);
-            assert_eq!(foot.fade, 0.7);
-            assert_eq!(header.thickness, 0.0);
-            assert_eq!(foot.thickness, 0.0);
-            assert_eq!(header.gloss, 0.0);
-            assert_eq!(foot.gloss, 0.0);
-
+            assert_eq!(panel.slot, SOLID_SLOT);
+            assert_eq!(panel.color[3], SIDEBAR_STAIN);
+            assert_eq!(panel.fade, 0.7);
             assert_eq!(panel.behind, 0.8);
-            assert!(panel.thickness > 0.0);
-            assert!(panel.face_curve > 0.0);
-            assert!(rim.border > 0.0);
-            assert_eq!(rim.thickness, 0.0);
+            assert!(panel.thickness > 0.0, "it is a slab, not a rectangle");
+            assert!(panel.frost > 0.0, "and frosted enough to read on");
+            assert_eq!(panel.border, 0.0, "no rim is drawn over it");
             assert_eq!(
-                [rim.color[0], rim.color[1], rim.color[2]],
-                active.accent_soft.rgb()
-            );
-            assert_eq!(
-                [header, foot, panel, rim]
-                    .iter()
-                    .filter(|quad| quad.thickness > 0.0)
-                    .count(),
-                1,
-                "decorative layers must not stack more glass over the panel"
+                panel.radius,
+                PANEL_RADIUS * guide_scale(1080.0),
+                "and it is the panel's own rounding, nothing else"
             );
         });
     }
 
-    /// The soft atlas glows are not clipped as rounded shapes, so their own
-    /// transparent edges have to remain wholly inside the sidebar at every
-    /// display size the layout is exercised with.
+    /// The smaller slabs cut from the same glass — the notifications and the
+    /// download cards — are the same one pane, only thinner.
     #[test]
-    fn the_sidebar_lighting_stays_inside_the_panel() {
-        for [width, height] in [
-            [960.0, 600.0],
-            [1280.0, 720.0],
-            [1920.0, 1080.0],
-            [3440.0, 1440.0],
-        ] {
-            let [x, y, w, h] = sidebar_panel_rect(width, height);
-            let surface = sidebar_surface([x, y, w, h], guide_scale(height), 0.8, 1.0);
-            for light in &surface[..2] {
-                assert!(light.w > 0.0 && light.h > 0.0);
-                assert!(light.x >= x && light.y >= y, "{width}x{height}: {light:?}");
-                assert!(
-                    light.x + light.w <= x + w && light.y + light.h <= y + h,
-                    "{width}x{height}: {light:?}"
-                );
-            }
-        }
+    fn a_calm_surface_is_the_same_pane_and_nothing_else() {
+        let rect = [0.0, 0.0, 320.0, 96.0];
+        let [pane] = calm_surface(rect, guide_scale(1080.0), 0.4, 1.0);
+        assert_eq!(pane.slot, SOLID_SLOT);
+        assert!(pane.thickness > 0.0 && pane.thickness < DEPTH_SIDEBAR);
+        assert_eq!(pane.border, 0.0);
+        assert_eq!(pane.face_curve, 0.0);
     }
 
     /// The busiest frame the shell can put up has to fit inside the renderer's
@@ -28458,10 +28379,12 @@ mod tests {
         assert_eq!(marks[0].thickness, marks[0].w * GLYPH_DEPTH);
     }
 
-    /// Nothing else moved. A corner norm is the sort of thing that is easy to
-    /// set once and then find on every shape in the interface.
+    /// The shell's rounded rectangles are cut to the squircle, which is the
+    /// corner the user asked for — the one Apple's own shapes approximate. The
+    /// discs are the shader's business: a shape whose radius is its half-size
+    /// is drawn as a circle whatever its power says. See `SQUIRCLE_CORNER`.
     #[test]
-    fn the_rest_of_the_shell_keeps_its_circular_corners() {
+    fn the_shells_rounded_rectangles_are_cut_to_the_squircle() {
         let mut guide = Guide::default();
         guide.open();
         guide.backdate_open(2.0);
@@ -28471,8 +28394,8 @@ mod tests {
         for quad in &scene.quads {
             assert_eq!(
                 quad.corner,
-                crate::gpu::CIRCULAR_CORNER,
-                "the guide should have no squircles in it",
+                crate::gpu::SQUIRCLE_CORNER,
+                "a corner norm set by hand, where the default should stand",
             );
         }
     }

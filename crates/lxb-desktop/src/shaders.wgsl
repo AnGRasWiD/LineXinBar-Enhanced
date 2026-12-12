@@ -136,6 +136,10 @@ const BAND_SHARE: f32 = 0.88;
 // `lxb-protocol`'s `BAND_EDGE_SAMPLES`, which is where it was measured.
 const BAND_EDGE_SAMPLES: f32 = 0.8;
 
+// The power of a circular corner, which is the one the discs are cut to: the
+// squircle is for corners, not for round things. See `corner_norm`.
+const CIRCULAR: f32 = 2.0;
+
 // How far out a corner reaches, under the norm that shapes it.
 //
 // Two is the circle: the quarter-round arc every rounded rectangle has had
@@ -1961,7 +1965,14 @@ fn fs_quad(in: QuadOut) -> @location(0) vec4<f32> {
     let radius = in.shape.x;
     if (radius > 0.0) {
         let point = in.local - in.half_size;
-        let power = in.corner_power;
+        // A shape whose radius is its own half-size is a disc, and a disc is a
+        // circle: the squircle is for corners, not for round things. Everything
+        // else takes the power the quad carries, which is the shell's own
+        // Apple-like corner by default — see `SQUIRCLE_CORNER`.
+        let power = select(
+            in.corner_power,
+            CIRCULAR,
+            radius >= min(in.half_size.x, in.half_size.y) - 0.5);
         let d = rounded_box(point, in.half_size, radius, power);
         var coverage = 1.0 - smoothstep(-0.75, 0.75, d);
 
