@@ -1004,6 +1004,15 @@ impl SelectionHandler for LxbState {
         source: Option<SelectionSource>,
         _seat: Seat<Self>,
     ) {
+        // Who is holding it now, where the holder is a client of ours: the
+        // sleeper keeps that client runnable, because a stopped owner cannot
+        // answer a paste. See [`LxbState::owns_a_selection`].
+        let pid = source
+            .as_ref()
+            .and_then(SelectionSource::client)
+            .and_then(|client| client.get_credentials(&self.lxb.display_handle).ok())
+            .map(|credentials| credentials.pid);
+        self.lxb.selection_holders.set(ty, pid);
         if let Some(xwm) = self.lxb.xwm.as_mut() {
             if let Err(err) = xwm.new_selection(ty, source.map(|source| source.mime_types())) {
                 tracing::warn!(?err, ?ty, "failed to publish Wayland selection to X11");

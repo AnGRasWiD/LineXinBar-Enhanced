@@ -23,7 +23,7 @@ use smithay::wayland::seat::WaylandFocus;
 use smithay::wayland::shell::xdg::XdgToplevelSurfaceData;
 
 use crate::outputs::DisplayMode;
-use crate::state::LxbState;
+use crate::state::{folded_app_id, LxbState};
 use crate::teardown;
 
 /// One window as the overview describes it: the id the shell can activate it
@@ -3580,6 +3580,45 @@ impl LxbState {
                 .and_then(|client| client.get_credentials(&self.lxb.display_handle).ok())
                 .map(|credentials| credentials.pid)
         }
+    }
+
+    /// Whether this window's application is holding one of the selections.
+    ///
+    /// The clipboard and the primary selection both count: they are two names
+    /// for one arrangement — an application has the data and writes it when
+    /// another asks — and a middle-click paste is the same transfer as a
+    /// `Ctrl+V` one.
+    ///
+    /// Read by [`LxbState::refresh_application_sleep`], and what is at stake is
+    /// exactly that arrangement: a *stopped* process answers nothing, so a
+    /// paste from a window that is behind another hangs until something brings
+    /// the owner back. That is issue #54 — copy in one window, paste in
+    /// another, and the text arrives only after the window it was copied from
+    /// has been visited again — and issue #21 is the same shape seen from the
+    /// other end, the pasting window frozen while it waits.
+    ///
+    /// Two owners are possible and they are named two ways: a client of ours,
+    /// which [`crate::state::SelectionHolders`] remembers from the moment it
+    /// took the selection, and an X11 window, whose *class* is what says which
+    /// application it belongs to. The class rather than the window id, because
+    /// the owner is often not a window of the compositor's at all: a toolkit
+    /// may hold the selection from one that is never mapped, and then the only
+    /// thing tying it to an application is the class it wrote on it. Measured
+    /// with `xsel`, which owns the clipboard from a 1×1 window that carries
+    /// `WM_CLASS` and no `_NET_WM_PID` at all.
+    ///
+    /// `owner_classes` are those classes, asked of the XWM by the caller —
+    /// once per pass that is about to stop something, because each one is an X
+    /// round trip and a pass of the loop is a frame.
+    pub(crate) fn owns_a_selection(&self, window: &Window, owner_classes: &[String]) -> bool {
+        if self.lxb.selection_holders.holds(self.window_pid(window)) {
+            return true;
+        }
+        if owner_classes.is_empty() {
+            return false;
+        }
+        let app_id = folded_app_id(&crate::shell_control::window_app_id(window));
+        app_id.is_some_and(|app_id| owner_classes.iter().any(|class| *class == app_id))
     }
 
     /// Kill whatever outlived the request to end it.

@@ -64,8 +64,9 @@ use std::collections::{HashMap, HashSet};
 
 use smithay::desktop::Window;
 use smithay::output::Output;
+use smithay::wayland::selection::SelectionTarget;
 
-use crate::state::LxbState;
+use crate::state::{folded_app_id, LxbState};
 use crate::teardown::{self, Boundary, Doomed, Processes};
 
 /// Which applications are stopped, and which were looked at and left alone.
@@ -128,7 +129,8 @@ impl LxbState {
         // Everything that is on a display and has nothing of itself on screen.
         let windows: Vec<Window> = self.lxb.space.elements().cloned().collect();
         let hidden: Vec<(i32, Window)> = windows
-            .into_iter()
+            .iter()
+            .cloned()
             .filter(|window| !self.lxb.space.outputs_for_element(window).is_empty())
             .filter(|window| !self.lxb.out_of_sight(window))
             // Left out rather than refused, so that one filter does both
@@ -155,6 +157,55 @@ impl LxbState {
             .filter(|(pid, _)| !self.lxb.sleepers.asleep.contains_key(pid))
             .filter(|(pid, _)| !self.lxb.sleepers.refused.contains(pid))
             .filter(|(pid, _)| !self.lxb.sleepers.ending.contains(pid))
+            .collect();
+        if fresh.is_empty() {
+            return;
+        }
+
+        // Nothing is stopped before the clipboard has been asked, and it is
+        // asked here rather than above for what it costs: each answer is an X
+        // round trip, and a pass of the loop is a frame. An application holding
+        // a selection has to go on running while it is off screen, or the paste
+        // it is holding the data for has nothing to answer it — see
+        // [`Self::owns_a_selection`], which is the whole of the argument, and
+        // issues #54 and #21. Worked out per *pid* rather than per window,
+        // because that is what is stopped: a browser holding the clipboard from
+        // one window while another sits behind a game is one process, and
+        // stopping it stops the holder with it.
+        let owner_classes: Vec<String> = self
+            .lxb
+            .xwm
+            .as_ref()
+            .map(|xwm| {
+                [SelectionTarget::Clipboard, SelectionTarget::Primary]
+                    .into_iter()
+                    .filter_map(|selection| xwm.selection_owner_class(selection))
+                    .filter_map(|class| folded_app_id(&class))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let holding: HashSet<i32> = windows
+            .iter()
+            .filter(|window| self.owns_a_selection(window, &owner_classes))
+            .filter_map(|window| self.window_pid(window))
+            .collect();
+        // Said out loud only where it saves something: a process this pass
+        // would have stopped and did not, which is the one thing about this
+        // worth finding in a journal — see issues #54 and #21.
+        let spared: Vec<i32> = fresh
+            .iter()
+            .map(|(pid, _)| *pid)
+            .filter(|pid| holding.contains(pid))
+            .collect();
+        if !spared.is_empty() {
+            tracing::info!(
+                processes = ?spared,
+                "holding a selection, so not to be stopped"
+            );
+        }
+        let fresh: Vec<(i32, Window)> = fresh
+            .into_iter()
+            .filter(|(pid, _)| !holding.contains(pid))
             .collect();
         if fresh.is_empty() {
             return;

@@ -3,7 +3,7 @@ use std::os::unix::io::{AsFd, OwnedFd};
 use wayland_protocols::ext::data_control::v1::server::ext_data_control_source_v1::ExtDataControlSourceV1;
 use wayland_protocols::wp::primary_selection::zv1::server::zwp_primary_selection_source_v1::ZwpPrimarySelectionSourceV1 as PrimarySource;
 use wayland_protocols_wlr::data_control::v1::server::zwlr_data_control_source_v1::ZwlrDataControlSourceV1;
-use wayland_server::{protocol::wl_data_source::WlDataSource, Resource};
+use wayland_server::{protocol::wl_data_source::WlDataSource, Client, Resource};
 
 use crate::utils::IsAlive;
 use crate::wayland::selection::primary_selection::PrimarySourceUserData;
@@ -25,6 +25,22 @@ impl SelectionSource {
     /// Mime types associated with the source.
     pub fn mime_types(&self) -> Vec<String> {
         self.provider.mime_types()
+    }
+
+    /// The client the data will come from, where the source is a client's.
+    ///
+    /// `None` for a source this compositor set itself — a copy made through
+    /// `set_data_device_selection` — which has no client behind it to name.
+    /// The compositor asks this so that whoever holds the selection can be kept
+    /// runnable: the data is the owner's to write, and a stopped owner writes
+    /// nothing. See `crates/lxb-compositor`'s sleeper.
+    pub fn client(&self) -> Option<Client> {
+        match &self.provider {
+            SelectionSourceProvider::DataDevice(source) => source.client(),
+            SelectionSourceProvider::Primary(source) => source.client(),
+            SelectionSourceProvider::WlrDataControl(source) => source.client(),
+            SelectionSourceProvider::ExtDataControl(source) => source.client(),
+        }
     }
 }
 

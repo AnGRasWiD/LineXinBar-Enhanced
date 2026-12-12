@@ -33,6 +33,7 @@ use smithay::wayland::presentation::PresentationState;
 use smithay::wayland::seat::WaylandFocus;
 use smithay::wayland::selection::data_device::DataDeviceState;
 use smithay::wayland::selection::primary_selection::PrimarySelectionState;
+use smithay::wayland::selection::SelectionTarget;
 use smithay::wayland::shell::wlr_layer::WlrLayerShellState;
 use smithay::wayland::shell::xdg::decoration::XdgDecorationState;
 use smithay::wayland::shell::xdg::XdgShellState;
@@ -108,6 +109,37 @@ const MOST_PORTAL_TRIES: u32 = 3;
 pub struct LxbState {
     pub backend: Backend,
     pub lxb: Lxb,
+}
+
+/// The clients holding the two selections, where a client of ours holds one.
+///
+/// A pid each, because that is what the sleeper works in: it stops and
+/// continues whole applications, and an application holding a selection must
+/// not be stopped. See [`LxbState::owns_a_selection`] for the whole of the
+/// argument, and the XWM's own selection owner for the half of it that is an
+/// X11 window rather than a client of ours.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SelectionHolders {
+    /// The client that last set the clipboard, if it was one of ours.
+    pub clipboard: Option<i32>,
+    /// And the one that last set the primary selection.
+    pub primary: Option<i32>,
+}
+
+impl SelectionHolders {
+    /// Note who holds one of them now — `None` when nobody does, or when the
+    /// owner is an X11 window, which this cannot name.
+    pub fn set(&mut self, selection: SelectionTarget, pid: Option<i32>) {
+        match selection {
+            SelectionTarget::Clipboard => self.clipboard = pid,
+            SelectionTarget::Primary => self.primary = pid,
+        }
+    }
+
+    /// Whether this pid is one of the holders.
+    pub fn holds(&self, pid: Option<i32>) -> bool {
+        pid.is_some() && (self.clipboard == pid || self.primary == pid)
+    }
 }
 
 /// Backend independent compositor state.
@@ -188,6 +220,10 @@ pub struct Lxb {
     pub seat_state: SeatState<LxbState>,
     pub data_device_state: DataDeviceState,
     pub primary_selection_state: PrimarySelectionState,
+    /// Which clients hold the two selections, where a *client* of ours holds
+    /// one. The other half — an X11 owner — is asked of the XWM when it is
+    /// needed. See [`LxbState::owns_a_selection`].
+    pub selection_holders: SelectionHolders,
     #[allow(dead_code)]
     pub viewporter_state: ViewporterState,
     #[allow(dead_code)]
@@ -538,6 +574,7 @@ impl LxbState {
                 seat_state,
                 data_device_state,
                 primary_selection_state,
+                selection_holders: SelectionHolders::default(),
                 viewporter_state,
                 presentation_state,
                 activation_state,

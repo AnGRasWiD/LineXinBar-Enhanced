@@ -1136,6 +1136,53 @@ impl X11Wm {
         Ok(())
     }
 
+    /// Which X11 window owns one of the selections, if one does.
+    ///
+    /// `None` when nothing owns it, and `None` when the *Wayland* side does:
+    /// the proxy window below is this XWM's own, and what it stands in for is
+    /// a Wayland client, which this cannot name.
+    ///
+    /// Read by the compositor's sleeper: an application holding a selection has
+    /// to go on running while it is off screen, because the data is its to
+    /// write — see `crate::sleep`, and issue #54.
+    pub fn selection_owner(&self, selection: SelectionTarget) -> Option<X11Window> {
+        let selection = match selection {
+            SelectionTarget::Clipboard => &self.clipboard,
+            SelectionTarget::Primary => &self.primary,
+        };
+        (selection.owner != x11rb::NONE && selection.owner != selection.window)
+            .then_some(selection.owner)
+    }
+
+    /// The `WM_CLASS` of the window that owns one of the selections, if it
+    /// declares one.
+    ///
+    /// Read off the window rather than looked up among the managed ones,
+    /// because the owner is often not a window of the compositor's at all: a
+    /// toolkit may hold the selection from a window that is never mapped, and
+    /// the class written on that window is the only thing that says which
+    /// application it belongs to. The class, not the instance — the class is
+    /// what a window's app id is drawn from everywhere else here.
+    ///
+    /// Read by the compositor's sleeper on the same terms as
+    /// [`Self::selection_owner`]; see `crate::sleep`.
+    pub fn selection_owner_class(&self, selection: SelectionTarget) -> Option<String> {
+        let owner = self.selection_owner(selection)?;
+        let reply = self
+            .conn
+            .get_property(false, owner, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 1024)
+            .ok()?
+            .reply_unchecked()
+            .ok()??;
+        // `WM_CLASS` is two NUL-terminated strings, the instance and the class.
+        let mut parts = reply
+            .value
+            .split(|byte| *byte == 0)
+            .filter(|part| !part.is_empty());
+        parts.next()?;
+        String::from_utf8(parts.next()?.to_vec()).ok()
+    }
+
     /// Notify Xwayland of a new selection.
     ///
     /// `mime_types` being `None` indicate there is no active selection anymore.
