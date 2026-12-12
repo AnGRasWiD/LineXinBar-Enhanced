@@ -12507,7 +12507,7 @@ impl Shell {
             apps::Entry::Game(game) => Some((game.name.clone(), Some(icons::STEAM.to_string()))),
             apps::Entry::Rom(rom) => Some((rom.name.clone(), Some(retroarch::mark().to_string()))),
             apps::Entry::EpicGame(game) => {
-                Some((game.name.clone(), Some(heroic::mark().to_string())))
+                Some((game.name.clone(), Some(heroic::epic_mark().to_string())))
             }
             apps::Entry::Ps3Game(game) => Some((game.name.clone(), Some(ps3::mark().to_string()))),
             _ => None,
@@ -27898,7 +27898,7 @@ impl Shell {
         buttons.extend(choices);
         self.dialog.ask(
             self.dialog_origin(),
-            Some(heroic::mark().to_string()),
+            Some(heroic::epic_mark().to_string()),
             lines,
             buttons,
             0,
@@ -27924,7 +27924,7 @@ impl Shell {
             None => dialog::Line::Waiting,
         };
         self.show_launcher_setup(
-            heroic::mark(),
+            heroic::epic_mark(),
             vec![
                 dialog::Line::Heading(heroic::TITLE.to_string()),
                 dialog::Line::Note(note),
@@ -27975,11 +27975,11 @@ impl Shell {
             self.dialog.say(panel.lines);
         } else if panel.buttons.is_empty() {
             self.dialog
-                .wait(from, Some(heroic::mark().to_string()), panel.lines);
+                .wait(from, Some(heroic::epic_mark().to_string()), panel.lines);
         } else {
             self.dialog.ask(
                 from,
-                Some(heroic::mark().to_string()),
+                Some(heroic::epic_mark().to_string()),
                 panel.lines,
                 panel.buttons,
                 0,
@@ -28024,7 +28024,7 @@ impl Shell {
         let from = self.dialog_origin();
         self.dialog.ask(
             from,
-            Some(heroic::mark().to_string()),
+            Some(heroic::epic_mark().to_string()),
             vec![
                 dialog::Line::Heading(heroic::TITLE.to_string()),
                 dialog::Line::Note(crate::i18n::text("epic-sign-out-question").to_string()),
@@ -28049,7 +28049,7 @@ impl Shell {
         };
         let opening = media::Opening {
             name: "Heroic".to_string(),
-            icon: Some(heroic::mark().to_string()),
+            icon: Some(heroic::epic_mark().to_string()),
             command: retroarch::shell_command(&command),
         };
         tracing::info!(command = %opening.command, "opening Heroic's own window");
@@ -28065,7 +28065,7 @@ impl Shell {
         said.push(dialog::Line::Rule);
         self.dialog.ask(
             from,
-            Some(heroic::mark().to_string()),
+            Some(heroic::epic_mark().to_string()),
             said,
             vec![menu::Entry::new(
                 menu::Command::Dismiss,
@@ -28156,7 +28156,7 @@ impl Shell {
                 let from = self.dialog_origin();
                 self.dialog.ask(
                     from,
-                    Some(heroic::mark().to_string()),
+                    Some(heroic::epic_mark().to_string()),
                     vec![
                         dialog::Line::Heading(title),
                         dialog::Line::Note(
@@ -28226,7 +28226,7 @@ impl Shell {
         let from = self.dialog_origin();
         self.dialog.ask(
             from,
-            Some(heroic::mark().to_string()),
+            Some(heroic::epic_mark().to_string()),
             panel.lines,
             panel.buttons,
             0,
@@ -28291,7 +28291,7 @@ impl Shell {
                     .heroic
                     .cover_of(&ended.app_name)
                     .map(str::to_string)
-                    .unwrap_or_else(|| heroic::mark().to_string());
+                    .unwrap_or_else(|| heroic::epic_mark().to_string());
                 if self.notifications.announce(
                     &ended.title,
                     crate::i18n::text("epic-files-checked"),
@@ -28317,7 +28317,7 @@ impl Shell {
                 .heroic
                 .cover_of(&ended.app_name)
                 .map(str::to_string)
-                .unwrap_or_else(|| heroic::mark().to_string());
+                .unwrap_or_else(|| heroic::epic_mark().to_string());
             if self.notifications.announce(
                 &ended.title,
                 crate::i18n::text("shell-the-download-has-finished"),
@@ -28366,7 +28366,7 @@ impl Shell {
                 .heroic
                 .cover_of(&ended.app_name)
                 .map(str::to_string)
-                .unwrap_or_else(|| heroic::mark().to_string());
+                .unwrap_or_else(|| heroic::epic_mark().to_string());
             if self.notifications.announce(
                 &ended.title,
                 crate::i18n::text("shell-has-been-removed"),
@@ -28400,7 +28400,7 @@ impl Shell {
                 })
                 .collect::<Vec<_>>()
                 .join(" ");
-            self.notifications.announce(&title, &said, heroic::mark());
+            self.notifications.announce(&title, &said, heroic::epic_mark());
             self.sounds.notified();
             self.load_notification_icons();
             self.sync_notification_panel();
@@ -28413,7 +28413,7 @@ impl Shell {
         said.push(dialog::Line::Rule);
         self.dialog.ask(
             from,
-            Some(heroic::mark().to_string()),
+            Some(heroic::epic_mark().to_string()),
             said,
             vec![menu::Entry::new(
                 menu::Command::Dismiss,
@@ -42016,7 +42016,7 @@ impl Shell {
         }
         if let Some(installing) = self.heroic.installing() {
             card(
-                crate::heroic::mark(),
+                crate::heroic::epic_mark(),
                 heroic::installing_doing(installing).to_string(),
                 installing.progress,
             );

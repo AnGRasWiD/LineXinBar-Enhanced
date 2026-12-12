@@ -51,21 +51,88 @@ pub const WINDOW_NAMES: &[&str] = &["com.heroicgameslauncher.hgl", "heroic"];
 /// `crates/lxb-heroic/src/report.rs`, which declares the same number.
 pub const PROTOCOL: u32 = 1;
 
-/// What the row and the column are called. A name rather than a sentence, so
-/// it is not translated — the same as Steam's and RetroArch's.
+/// Which of Heroic's stores a row, a column or a game is about.
+///
+/// Heroic holds three: Epic through legendary, GOG through gogdl, and Amazon
+/// through nile. One enum rather than a string because the shell matches on
+/// it — a row, a column, a mark and a launch command each ask which store they
+/// are about — and a spelling mistake in a string would be a row that never
+/// appears.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+pub enum Launcher {
+    #[serde(rename = "legendary")]
+    Epic,
+    #[serde(rename = "gog")]
+    Gog,
+    #[serde(rename = "nile")]
+    Amazon,
+}
+
+impl Launcher {
+    /// Every launcher, in the order the rows stand on the bar.
+    pub const CHOICES: [Launcher; 3] = [Launcher::Epic, Launcher::Gog, Launcher::Amazon];
+
+    /// What the row and the column are called. A name rather than a sentence,
+    /// so it is not translated — the same as Steam's and RetroArch's.
+    pub fn title(self) -> &'static str {
+        match self {
+            Launcher::Epic => "Epic Games",
+            Launcher::Gog => "GOG",
+            Launcher::Amazon => "Amazon Games",
+        }
+    }
+
+    /// The mark the row, the column and every game without a cover wear.
+    ///
+    /// It arrives with the package, under `share/lxb/glyphs`, like
+    /// RetroArch's — except Amazon's, which is deliberately not there: Simple
+    /// Icons withdrew Amazon's drawing at the company's request, and a mark
+    /// of this shell's own invention would be a brand mark nobody asked it to
+    /// draw. That row falls back to the shell's own games mark.
+    fn mark(self) -> &'static str {
+        match self {
+            Launcher::Epic => "lxb:epic",
+            Launcher::Gog => "lxb:gog",
+            Launcher::Amazon => "lxb:amazon",
+        }
+    }
+
+    /// What Heroic's own launch address calls this store's runner.
+    pub fn runner(self) -> &'static str {
+        match self {
+            Launcher::Epic => "legendary",
+            Launcher::Gog => "gog",
+            Launcher::Amazon => "nile",
+        }
+    }
+
+    /// Whether this store's library is Heroic's own file — the two the shell
+    /// only reads — rather than legendary's own metadata directory, which the
+    /// helper also refreshes.
+    pub fn from_heroics_cache(self) -> bool {
+        !matches!(self, Launcher::Epic)
+    }
+}
+
+/// What the row and the column of the store the shell was written around are
+/// called — Epic's, which is the one every machine with Heroic has.
 pub const TITLE: &str = "Epic Games";
 
-/// The mark the row, the column and every game without a cover wear. It
-/// arrives with the package, under `share/lxb/glyphs`, like RetroArch's.
-const MARK: &str = "lxb:epic";
-
-/// The mark, or the shell's own pad where the package brought no drawing.
-pub fn mark() -> &'static str {
-    if icons::shaped(MARK) {
-        MARK
+/// The mark a store's row, column and coverless games wear, or the shell's own
+/// pad where the package brought no drawing.
+pub fn mark(launcher: Launcher) -> &'static str {
+    let wanted = launcher.mark();
+    if icons::shaped(wanted) {
+        wanted
     } else {
         icons::CATEGORY_GAMES
     }
+}
+
+/// The same, for the Epic row every caller that predates the other two stores
+/// means.
+pub fn epic_mark() -> &'static str {
+    mark(Launcher::Epic)
 }
 
 /// Heroic's own program, inside its sandbox. What `/proc` shows for every
@@ -464,6 +531,10 @@ struct Library {
 /// One game of the account, as the helper read it.
 #[derive(Debug, Clone, Deserialize)]
 struct Game {
+    /// Which of Heroic's stores it belongs to. Defaulted, so a report from a
+    /// helper that predates the other two stores still reads.
+    #[serde(default = "the_only_launcher")]
+    runner: Launcher,
     app_name: String,
     title: String,
     #[serde(default)]
@@ -485,6 +556,11 @@ struct Game {
     /// machine has none.
     #[serde(default)]
     offline: bool,
+}
+
+/// The launcher every game belonged to before Heroic's other two existed.
+fn the_only_launcher() -> Launcher {
+    Launcher::Epic
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -2504,7 +2580,7 @@ impl Heroic {
             matched
                 .iter()
                 .map(|game| (initial(&game.title), game_row(inner, command, game))),
-            mark(),
+            epic_mark(),
         ));
         let mut listing = matched;
         if inner.sort != Sort::InstalledFirst {
@@ -3325,7 +3401,7 @@ impl Heroic {
                 installed: Some(game.is_some_and(|game| game.installed.is_some())),
                 platform: Some(Platform {
                     name: TITLE.to_string(),
-                    mark: mark().to_string(),
+                    mark: epic_mark().to_string(),
                 }),
             }));
         }
@@ -3802,6 +3878,7 @@ esac
 
     fn game(app_name: &str, installed: bool, store: Option<Store>) -> Game {
         Game {
+            runner: Launcher::Epic,
             app_name: app_name.to_string(),
             title: format!("The {app_name}"),
             cover_file: None,

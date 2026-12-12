@@ -34,12 +34,34 @@ use serde_json::Value;
 use crate::heroic::Paths;
 use crate::report::{Game, Installation, Installed, Reason, Store};
 
+/// Every game *every* store holds: Epic's, and the two Heroic keeps beside
+/// it, each carrying the store it belongs to.
+///
+/// The shell's own listing, which is why it is the one the library verb and
+/// the artwork fetcher both use — a cover for a GOG game is fetched the same
+/// way an Epic one is, from the address the store's own file gave.
+pub fn read_all(paths: &Paths) -> Vec<Game> {
+    let mut games = read(paths);
+    for runner in [crate::report::Runner::Gog, crate::report::Runner::Nile] {
+        games.extend(crate::stores::read(paths, runner));
+    }
+    games.sort_by_key(|game| game.title.to_lowercase());
+    games
+}
+
+/// The playtimes Heroic keeps for every store: `{app_name: {totalPlayed,
+/// lastPlayed}}`, one file for the whole launcher. Read here so that the two
+/// readers agree about it.
+pub fn playtimes(paths: &Paths) -> Value {
+    read_json(&paths.timestamps()).unwrap_or(Value::Null)
+}
+
 /// Every game the account holds, alphabetical by title.
 pub fn read(paths: &Paths) -> Vec<Game> {
     let installed = installed(paths);
     let latest = latest_builds(paths);
     let elsewhere = third_party_installed(paths);
-    let played = read_json(&paths.timestamps()).unwrap_or(Value::Null);
+    let played = playtimes(paths);
 
     let Ok(listing) = std::fs::read_dir(paths.metadata()) else {
         return Vec::new();
@@ -333,6 +355,7 @@ fn game(
     let logo_file = fetched(crate::art::Kind::Logo);
     let wide = picture(&["DieselGameBox", "OfferImageWide"]);
     Some(Game {
+        runner: crate::report::Runner::Legendary,
         title: if metadata.title.trim().is_empty() {
             record.app_name.clone()
         } else {

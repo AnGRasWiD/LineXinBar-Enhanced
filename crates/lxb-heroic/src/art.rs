@@ -112,7 +112,7 @@ pub fn fetch(out: &mut impl Write, paths: &Paths, only: &[String], heroes: bool)
         finish(out);
         return false;
     };
-    let mut games = crate::library::read(paths);
+    let mut games = crate::library::read_all(paths);
     if only.is_empty() {
         games.sort_by_key(|game| game.installed.is_none());
     } else {
@@ -286,8 +286,15 @@ fn download(
 ) -> Result<(), String> {
     let folder = folder(root, &game.app_name).ok_or("an app name the cache cannot hold")?;
     std::fs::create_dir_all(&folder).map_err(|err| err.to_string())?;
+    // Epic's CDN takes a size parameter and is asked for one; GOG's and
+    // Amazon's addresses are their own, complete as they come, and a size
+    // parameter of Epic's is not a thing either of them answers.
+    let asked = match game.runner {
+        crate::report::Runner::Legendary => sized(url, kind),
+        _ => escaped(url),
+    };
     let mut response = agent
-        .get(&sized(url, kind))
+        .get(&asked)
         .call()
         .map_err(|err| err.to_string())?;
     let mut bytes = Vec::new();

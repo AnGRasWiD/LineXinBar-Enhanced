@@ -2480,7 +2480,7 @@ fn retroarch_column_id() -> (&'static str, &'static str, &'static str) {
 /// consequence of an account being signed in, and of a package being there.
 /// Its mark arrives with that package — see [`crate::heroic::mark`].
 fn epic_column_id() -> (&'static str, &'static str, &'static str) {
-    ("epic", crate::heroic::TITLE, crate::heroic::mark())
+    ("epic", crate::heroic::TITLE, crate::heroic::epic_mark())
 }
 
 /// What that column is called on the bar, for the press on the Epic Games row
@@ -3822,7 +3822,7 @@ impl Entry {
             Entry::Rom(rom) => Some(&rom.glyph),
             // Epic's own mark on the row and on every game of its column:
             // a game with no cover yet still says whose library it is in.
-            Entry::Epic(_) | Entry::EpicGame(_) => Some(crate::heroic::mark()),
+            Entry::Epic(_) | Entry::EpicGame(_) => Some(crate::heroic::epic_mark()),
             // The console's own mark, on the row and on every game of its
             // column whose icon has not been read yet.
             Entry::Ps3(_) | Entry::Ps3Game(_) => Some(crate::ps3::mark()),

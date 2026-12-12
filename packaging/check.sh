@@ -402,6 +402,8 @@ done
     || package_die "the heroic component does not stage lxb-heroic"
 grep -Fq 'lxb:shape' "$work/heroic/usr/share/lxb/glyphs/epic.svg" 2>/dev/null \
     || package_die "the heroic component does not stage its mark as the shape of itself"
+grep -Fq 'lxb:shape' "$work/heroic/usr/share/lxb/glyphs/gog.svg" 2>/dev/null \
+    || package_die "the heroic component does not stage GOG's mark"
 # And the PlayStation 3 integration, on the same terms.
 [[ ! -e "$work/desktop/usr/bin/lxb-rpcs3" ]] \
     || package_die "the desktop component stages lxb-rpcs3, which is a package of its own"

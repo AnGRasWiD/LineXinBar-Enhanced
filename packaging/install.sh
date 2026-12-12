@@ -261,9 +261,12 @@ stage_retroarch() {
 # `src/heroic.rs`.
 stage_heroic() {
     install_binary lxb-heroic
-    local mark="$PROJECT_ROOT/crates/lxb-heroic/glyphs/epic.svg"
-    [[ -f "$mark" ]] || package_die "no mark to stage at $mark"
-    install -Dm0644 "$mark" "$install_root/share/lxb/glyphs/epic.svg"
+    local mark
+    for mark in epic gog; do
+        local at="$PROJECT_ROOT/crates/lxb-heroic/glyphs/$mark.svg"
+        [[ -f "$at" ]] || package_die "no mark to stage at $at"
+        install -Dm0644 "$at" "$install_root/share/lxb/glyphs/$mark.svg"
+    done
 }
 
 # And the PlayStation 3, through RPCS3, on the same terms. See

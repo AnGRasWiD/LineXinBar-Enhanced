@@ -211,6 +211,13 @@ pub struct Account {
 /// What `lxb-heroic library` answers.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Library {
+    /// Which of Heroic's stores hold an account on this machine — the ones
+    /// with a library file of their own, or, for Epic, with a legendary user
+    /// file. The shell draws a row for each, whether or not the list under it
+    /// has anything in it yet: a store somebody has just logged into is a
+    /// store whose games are still coming.
+    #[serde(default)]
+    pub stores: Vec<Runner>,
     pub protocol: u32,
     pub account: Option<String>,
     /// Whether the list was asked of Epic in this run rather than read off
@@ -226,6 +233,10 @@ pub struct Library {
 /// One game in the account, by Heroic's own rules for what counts as one.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Game {
+    /// Which of Heroic's stores runs it — legendary, gogdl or nile — and so
+    /// which name Heroic's own launch address wants beside the app.
+    #[serde(default)]
+    pub runner: Runner,
     /// Epic's name for it, which is what every legendary verb and Heroic's
     /// launch address take.
     pub app_name: String,
@@ -462,6 +473,37 @@ pub struct Installed {
     /// legendary's `assets.json`, as the last refresh left it.
     #[serde(default)]
     pub update: bool,
+}
+
+/// Which of Heroic's stores a game belongs to.
+///
+/// Heroic's own three runners, by the names its launch address takes:
+/// `legendary` for Epic, `gogdl` for GOG, `nile` for Amazon. They are one
+/// enum rather than a string because the shell matches on it — a row, a
+/// column and a launch command each ask which store they are about — and a
+/// spelling mistake in a string would be a row that never appears.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Runner {
+    /// Epic Games, through legendary. The one Heroic has always had.
+    #[default]
+    Legendary,
+    Gog,
+    Nile,
+}
+
+impl Runner {
+    /// Every runner, in the order the shell draws the rows.
+    pub const CHOICES: [Runner; 3] = [Runner::Legendary, Runner::Gog, Runner::Nile];
+
+    /// What Heroic's own launch address calls it.
+    pub fn said(self) -> &'static str {
+        match self {
+            Runner::Legendary => "legendary",
+            Runner::Gog => "gog",
+            Runner::Nile => "nile",
+        }
+    }
 }
 
 /// The stores that sell games through Epic and run them themselves.

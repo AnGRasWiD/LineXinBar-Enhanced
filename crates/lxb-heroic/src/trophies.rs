@@ -330,6 +330,7 @@ mod tests {
     #[test]
     fn every_game_with_achievements_is_worth_asking_about() {
         let game = |achievements, store| crate::report::Game {
+            runner: crate::report::Runner::Legendary,
             app_name: "Quail".into(),
             title: "Quail".into(),
             developer: None,

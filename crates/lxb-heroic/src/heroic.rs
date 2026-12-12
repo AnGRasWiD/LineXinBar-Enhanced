@@ -77,6 +77,12 @@ impl Paths {
         self.root.join("store/timestamp.json")
     }
 
+    /// Where Heroic caches each store's own library — `gog_library.json`,
+    /// `nile_library.json`. See [`crate::stores`], which reads them.
+    pub fn store_cache(&self) -> PathBuf {
+        self.root.join("store_cache")
+    }
+
     /// Where Heroic's Wine Manager puts every Proton it downloads.
     pub fn protons(&self) -> PathBuf {
         self.root.join("tools/proton")

@@ -1,0 +1,28 @@
+<!--
+  The mark the GOG row wears, over its column and on every game in it that has
+  no cover yet.
+
+  GOG's own mark, verbatim — the outline Simple Icons 16.32.0 publishes as
+  gogdotcom.svg (CC0) — for the reason epic.svg carries Epic's and steam.svg
+  carries Valve's: this is a mark to be recognised rather than read, so its
+  geometry is not something to have an opinion about. The one liberty is the
+  transform, which stands the 24-unit drawing in this 32-unit cell with the
+  same air the other marks have.
+
+  Amazon Games has no mark here, and deliberately: Simple Icons withdrew
+  Amazon's drawing at the company's request, and a logo of this shell's own
+  invention would be a brand mark nobody asked it to draw. Its row and column
+  wear the shell's own games mark instead — see `heroic::mark`, which falls
+  back to it.
+
+  lxb:shape — the material is computed from this outline. See
+  category-games.svg in the shell's own set, which is where it is explained.
+
+  This file is not the shell's. It ships in the lxb-heroic package and is read
+  at startup out of share/lxb/glyphs; a machine without that package draws no
+  GOG anything. See icons::from_packages.
+-->
+
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <path transform="translate(3 3) scale(1.08333)" fill="#ffffff" d="{path}"/>
+</svg>

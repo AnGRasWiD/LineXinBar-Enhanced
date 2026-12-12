@@ -9666,7 +9666,7 @@ fn epic() -> Entry {
     folder(
         crate::heroic::TITLE,
         crate::i18n::text("epic-how-heroic-works-with-the-shell"),
-        crate::heroic::mark(),
+        crate::heroic::epic_mark(),
         rows,
     )
 }
@@ -9680,7 +9680,7 @@ fn epic_integration_switch() -> Entry {
             true => crate::i18n::text("shell-on-the-library-is-a-column-of-the-bar"),
             false => crate::i18n::text("epic-off-heroic-is-an-application-like-any-other"),
         },
-        crate::heroic::mark(),
+        crate::heroic::epic_mark(),
         vec![
             value(
                 crate::i18n::text("shell-off"),

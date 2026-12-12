@@ -15652,7 +15652,7 @@ fn push_download_card(
             ),
             crate::steam::Whose::Epic { cover, .. } => (
                 cover.as_deref().and_then(|path| slots.thumbnail(path)),
-                crate::heroic::mark(),
+                crate::heroic::epic_mark(),
             ),
             // A launcher has no picture to look up: its own mark stands where a
             // game's would.
@@ -33873,7 +33873,7 @@ mod tests {
             fn glyph(&self, name: &str) -> Option<u32> {
                 Some(match name {
                     icons::STEAM => 91,
-                    name if name == crate::heroic::mark() => 92,
+                    name if name == crate::heroic::epic_mark() => 92,
                     _ => 1,
                 })
             }

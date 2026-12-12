@@ -44,6 +44,7 @@ mod report;
 mod saves;
 mod secret;
 mod signin;
+mod stores;
 mod tools;
 mod trophies;
 
@@ -380,7 +381,7 @@ fn main() -> ExitCode {
             // on the disk.
             let account = installation.as_ref().and_then(|_| heroic::account(&paths));
             let games = if account.is_some() {
-                library::read(&paths)
+                library::read_all(&paths)
             } else {
                 Vec::new()
             };
@@ -389,10 +390,18 @@ fn main() -> ExitCode {
                 games.len(),
                 if refreshed { ", fresh from Epic" } else { "" }
             );
+            let stores = crate::report::Runner::CHOICES
+                .into_iter()
+                .filter(|runner| match runner {
+                    crate::report::Runner::Legendary => account.is_some(),
+                    other => stores::has_a_library(&paths, *other),
+                })
+                .collect();
             say(
                 &mut out,
                 &Library {
                     protocol: PROTOCOL,
+                    stores,
                     account,
                     refreshed,
                     reason,

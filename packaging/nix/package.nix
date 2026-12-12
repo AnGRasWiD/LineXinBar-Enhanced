@@ -253,8 +253,10 @@ rustPlatform.buildRustPackage {
     # installing two of forty-six, one of which had already left the tree.
     install -Dm0644 crates/lxb-retroarch/glyphs/*.svg \
       -t "$out/share/lxb/glyphs"
-    # And the Epic Games integration's one mark, on the same terms.
+    # And the Epic Games integration's marks, on the same terms: Epic's own,
+    # and GOG's, which is one of the stores that row can hold.
     install -Dm0644 crates/lxb-heroic/glyphs/epic.svg \
+      crates/lxb-heroic/glyphs/gog.svg \
       -t "$out/share/lxb/glyphs"
     # And the PlayStation 3 integration's.
     install -Dm0644 crates/lxb-rpcs3/glyphs/ps3.svg \

@@ -113,7 +113,7 @@ impl Program {
     pub fn mark_glyph(self) -> &'static str {
         match self {
             Program::Steam | Program::SteamDevices => crate::icons::STEAM,
-            Program::Heroic => crate::heroic::mark(),
+            Program::Heroic => crate::heroic::epic_mark(),
             Program::RetroArch => crate::retroarch::mark(),
             Program::Rpcs3 => crate::ps3::mark(),
             Program::Windows => crate::proton::mark(),

@@ -355,6 +355,7 @@ cp -p third_party/lxb-gilrs/LICENSE-MIT GilRs-LICENSE-MIT.txt
 %dir %{_datadir}/lxb
 %dir %{_datadir}/lxb/glyphs
 %{_datadir}/lxb/glyphs/epic.svg
+%{_datadir}/lxb/glyphs/gog.svg
 
 %files -n       lxb-rpcs3
 %license LICENSE
