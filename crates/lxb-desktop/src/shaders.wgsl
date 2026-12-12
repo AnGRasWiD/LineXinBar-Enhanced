@@ -1968,10 +1968,16 @@ fn fs_quad(in: QuadOut) -> @location(0) vec4<f32> {
         // --- glass -------------------------------------------------------
         // Only for filled panes: a ring is already an edge, and giving one a
         // thickness would just make it lopsided.
+        //
+        // **And a pane does not reflect.** It used to: a fresnel sheen of the
+        // room and a specular of the lamp, both read off the material's gloss.
+        // The user asked for the reflections gone from every panel, so what a
+        // pane is now is what it transmits and how its rim bends that — never
+        // what it mirrors. The gloss a quad carries is read by the *marks* and
+        // by nothing else; see `fs_glyph` and `Quad::gloss`.
         let thickness = in.material.x;
-        let gloss = in.material.z;
         let frost = in.shape.w;
-        if (in.shape.y <= 0.0 && (thickness > 0.0 || gloss > 0.0)) {
+        if (in.shape.y <= 0.0 && thickness > 0.0) {
             // How deep the slab is, and how wide its rim is rounded over —
             // one number, as on a real edge. A small control takes a
             // proportionally shallower slab, or a button would be all bevel
@@ -1983,19 +1989,6 @@ fn fs_quad(in: QuadOut) -> @location(0) vec4<f32> {
             let inset = select(1.0, clamp(-d / slab, 0.0, 1.0), slab > 0.0);
             let rise = bevel_rise(inset);
             let outward = edge_normal(point, in.half_size, radius, power);
-            // The surface, in three dimensions at last. Compact panes stay
-            // level over the face; a broad sheet may carry a very shallow bow
-            // so the room reflected in it changes across more than its rim.
-            // `rise` eases that bow out at the lip, where the real bevel is
-            // already the surface and must remain continuous.
-            let face_position = point / max(in.half_size, vec2<f32>(1.0));
-            let face_slope = face_position
-                * vec2<f32>(0.28, 0.45)
-                * in.face_curve
-                * rise;
-            let surface = normalize(vec3<f32>(
-                outward * bevel_slope(inset) + face_slope,
-                1.0));
 
             var glass = color.rgb;
             var alpha = color.a;
@@ -2044,34 +2037,6 @@ fn fs_quad(in: QuadOut) -> @location(0) vec4<f32> {
                 // A pane with any depth is reproducing what is behind it
                 // rather than letting it through, so it owns its pixels.
                 alpha = 1.0;
-            }
-
-            if (gloss > 0.0) {
-                // Schlick. A glass surface turns to mirror as the line of
-                // sight lies down along it, which around a rounded rim happens
-                // by itself, all the way round, in exactly the proportion the
-                // corner curves. The band this replaces was a smoothstep
-                // pretending to be this.
-                let fresnel = 0.04 + 0.96 * pow(1.0 - clamp(surface.z, 0.0, 1.0), 5.0);
-                let lit = fresnel * gloss;
-                // A curved face spreads the lamp over a broad patch. Keep the
-                // tight, full-strength source on the true bevel, but soften it
-                // over that large reflection so it reads as sheen rather than
-                // a white decal laid across the panel.
-                let broad_face = smoothstep(0.68, 1.0, inset)
-                    * clamp(in.face_curve, 0.0, 1.0);
-                let key_strength = mix(1.0, 0.10, broad_face);
-                glass = mix(
-                    glass,
-                    environment(
-                        reflect(vec3<f32>(0.0, 0.0, -1.0), surface),
-                        key_strength),
-                    lit);
-                // A reflection is opaque: it is light coming off the front of
-                // the pane, not through it. Without this a rim on a pane you
-                // can see through is light added to almost nothing, which is
-                // still almost nothing.
-                alpha = max(alpha, lit);
             }
 
             color = vec4<f32>(max(glass, vec3<f32>(0.0)), alpha);

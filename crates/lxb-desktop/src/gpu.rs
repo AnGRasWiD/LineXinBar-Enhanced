@@ -112,13 +112,16 @@ pub struct Quad {
     /// It does need some thickness to be about, though. A pane with none
     /// transmits nothing, and there is nothing to scatter.
     pub frost: f32,
-    /// How strongly this pane takes the light: 0 leaves a flat shape, 1 is
+    /// How strongly a *mark* takes the light: 0 leaves a flat shape, 1 is
     /// glass under the one lamp the whole shell is lit by.
     ///
-    /// The rim, sheen and shadow along the underside are not painted bands;
-    /// they are what a slab of this shape does with the shared lamp, and the
-    /// shader works them out from the surface. This number only governs how
-    /// strongly that calculated reflection is shown.
+    /// **A pane does not read this.** Panels, controls and every other surface
+    /// used to take the same light — a fresnel sheen of the room and a
+    /// specular of the lamp — and the user asked for those reflections gone
+    /// from every panel, so the glass shader no longer reflects at all. What
+    /// reads this number now is the glyph material alone: the rim and the wet
+    /// highlight on a mark drawn out of its own shape. See `glyph_material` in
+    /// `shaders.wgsl`.
     pub gloss: f32,
     /// How gently the broad face bows into the key light.
     ///
