@@ -966,13 +966,17 @@ struct Cli {
     /// Perform actions at fixed times after start-up, as a comma-separated
     /// list of `seconds:action` (`--debug-actions 2:guide,3:right,4:launch`).
     /// Actions are `guide`, `keyboard`, `back`, `launch`, `submit`, `up`,
-    /// `down`, `left`, `right`, `prev-screen`, `next-screen`.
+    /// `down`, `left`, `right`, `prev-screen`, `next-screen`, and
+    /// `type:word`, which types a word into whatever field is up — `_` for a
+    /// space, because the whole list is one command-line word.
     ///
     /// Development aid: most of this shell's design is in its transitions,
     /// and they cannot be inspected — or screenshotted at a chosen moment —
     /// without a way to drive them that does not need a controller in hand.
+    /// The typed word is the same aid for the fields: a name panel that can
+    /// only be looked at empty is a panel half looked at.
     #[arg(long, hide = true, value_delimiter = ',', value_parser = parse_timed_action)]
-    debug_actions: Vec<(f32, Action)>,
+    debug_actions: Vec<(f32, DebugStep)>,
 
     /// Pretend these displays reported HDR support, as a comma-separated list
     /// of `name:peak:gamut:exact`
@@ -1863,6 +1867,7 @@ fn main() -> anyhow::Result<()> {
         steam_game_gone_since: None,
         steam_after_the_game: None,
         group_write_after_the_close: None,
+        group_name: None,
         steam_woken_for: None,
         steam_unwanted_since: None,
         steam_asked_to_close: None,
@@ -2099,9 +2104,12 @@ fn main() -> anyhow::Result<()> {
             shell.start.elapsed().as_secs_f32(),
             action_schedule.last().map(|(at, _)| *at),
         ) {
-            if let Some((_, action)) = action_schedule.pop() {
-                tracing::debug!(?action, "scheduled debug action");
-                shell.on_action(action);
+            if let Some((_, step)) = action_schedule.pop() {
+                tracing::debug!(?step, "scheduled debug action");
+                match step {
+                    DebugStep::Key(action) => shell.on_action(action),
+                    DebugStep::Type(word) => shell.type_a_debug_word(&word),
+                }
             }
         }
         // Input-method focus can open or close the on-screen keyboard without
@@ -5824,6 +5832,9 @@ struct Shell {
     /// close, and taken by [`Shell::sync_group_write`] on the pass that finds
     /// it gone. See [`Shell::set_group_membership`].
     group_write_after_the_close: Option<(String, u32, bool)>,
+    /// The group name being typed, where a panel is asking for one. See
+    /// [`GroupName`] and [`Shell::accept_the_group_name`].
+    group_name: Option<GroupName>,
     /// The game whose press started Valve's client, where a press did.
     ///
     /// `None` on a client this shell did not start for a press: one already
@@ -9984,6 +9995,7 @@ impl Shell {
             || self.type_into_pairing(stroke)
             || self.type_into_value(stroke)
             || self.type_into_compress(stroke)
+            || self.type_into_group_name(stroke)
             || self.type_into_updates(stroke)
             || self.type_into_retroachievements(stroke)
             || self.type_into_steam(stroke)
@@ -17638,6 +17650,65 @@ impl Shell {
         self.needs_redraw = true;
     }
 
+    /// Type a word into whatever field is up — `--debug-actions '12:type:Hello'`.
+    ///
+    /// Development aid, and the half of a keyboard a script of keys did not
+    /// have: a panel that exists to have a name typed into it — a group's, a
+    /// file's — could be raised and looked at, and could not be *answered*.
+    /// Every character goes through the same door a keystroke does, so what
+    /// is exercised is the real field and not a way around it.
+    fn type_a_debug_word(&mut self, word: &str) {
+        tracing::debug!(word, "typing into whatever field is up");
+        for character in word.chars() {
+            self.type_into_shell(keyboard::Stroke::Char(character));
+        }
+        self.needs_redraw = true;
+    }
+
+    /// Apply one keystroke to the group name being typed.
+    ///
+    /// The same field as the archive's name, and the same three keys: Enter
+    /// accepts through the button, Escape gives the panel up, and everything
+    /// else is swallowed rather than let past to the bar underneath. See
+    /// [`Shell::type_into_compress`].
+    fn type_into_group_name(&mut self, stroke: keyboard::Stroke) -> bool {
+        let done = {
+            let Some(draft) = self.group_name.as_mut() else {
+                return false;
+            };
+            match stroke {
+                keyboard::Stroke::Char(character) => {
+                    // Bounded for the reason a typed value is — see
+                    // [`LONGEST_VALUE`] — and well inside what a group may be
+                    // called.
+                    if draft.text.chars().count() < LONGEST_VALUE {
+                        draft.text.push(character);
+                    }
+                    draft.fault = None;
+                    None
+                }
+                keyboard::Stroke::BACKSPACE => {
+                    draft.text.pop();
+                    draft.fault = None;
+                    None
+                }
+                keyboard::Stroke::ENTER => Some(true),
+                keyboard::Stroke::ESCAPE => Some(false),
+                _ => return true,
+            }
+        };
+        match done {
+            Some(true) => self.on_dialog_action(Action::Launch),
+            Some(false) => {
+                self.group_name = None;
+                self.close_dialog();
+                self.needs_redraw = true;
+            }
+            None => self.refresh_the_group_name_panel(),
+        }
+        true
+    }
+
     /// Redraw the panel after a keystroke or a change of kind.
     fn refresh_compress_panel(&mut self) {
         let Some(asked) = self.compressing.as_ref() else {
@@ -20368,6 +20439,8 @@ impl Shell {
                 | menu::Command::SteamRemoveLibraryNow
                 | menu::Command::SteamRunUnder { .. }
                 | menu::Command::SteamGroupMembership(..)
+                | menu::Command::SteamNameTheGroup
+                | menu::Command::SteamDeleteGroupNow(..)
         ) && self.check_other_steam(move |shell| shell.carry_out(command, from))
         {
             return;
@@ -20991,6 +21064,13 @@ impl Shell {
                 self.set_group_membership(index, app_id, join)
             }
             menu::Command::SteamCloseForGroups => self.close_for_the_groups(),
+            menu::Command::SteamGroups => self.offer_the_groups_list(),
+            menu::Command::SteamNewGroup(game) => self.ask_for_a_new_group(game),
+            menu::Command::SteamGroupSettings(index) => self.offer_the_group_settings(index),
+            menu::Command::SteamRenameGroup(index) => self.ask_for_the_group_name_of(index),
+            menu::Command::SteamNameTheGroup => self.accept_the_group_name(),
+            menu::Command::SteamDeleteGroup(index) => self.ask_to_delete_the_group(index),
+            menu::Command::SteamDeleteGroupNow(index) => self.delete_the_group(index),
             menu::Command::EpicSort => {
                 let entries = library_sort_rows(
                     self.heroic.sort(),
@@ -24073,6 +24153,238 @@ impl Shell {
         self.needs_redraw = true;
     }
 
+    /// The account's groups, as a list to manage.
+    ///
+    /// Its own level under the Steam row's menu: what a group is, is a fact
+    /// about the account, and this is the one place the groups themselves are
+    /// the subject rather than something a game is put into.
+    fn offer_the_groups_list(&mut self) {
+        let rows = groups_list_rows(self.collections());
+        let title = Some(menu::Title::new(crate::i18n::text("shell-groups")));
+        if !self.context_menu.descend(title, rows) {
+            return;
+        }
+        self.needs_redraw = true;
+    }
+
+    /// What can be done to one of them.
+    fn offer_the_group_settings(&mut self, index: usize) {
+        let Some(group) = self.collections().get(index) else {
+            return;
+        };
+        if !group.editable() {
+            return;
+        }
+        let rows = group_settings_rows(index);
+        let title = Some(menu::Title::new(group.name.clone()));
+        if !self.context_menu.descend(title, rows) {
+            return;
+        }
+        self.needs_redraw = true;
+    }
+
+    /// Ask what a new group is to be called, and — where the question came
+    /// from a game's own list — which game is to go in it.
+    fn ask_for_a_new_group(&mut self, game: Option<u32>) {
+        self.ask_for_the_group_name(GroupName {
+            id: None,
+            game,
+            text: String::new(),
+            said: "shell-name-the-new-group",
+            fault: None,
+        });
+    }
+
+    /// The same, for a group that is already there, with the name it has now.
+    fn ask_for_the_group_name_of(&mut self, index: usize) {
+        let Some(group) = self.collections().get(index) else {
+            return;
+        };
+        if !group.editable() {
+            return;
+        }
+        self.ask_for_the_group_name(GroupName {
+            id: Some(group.id.clone()),
+            game: None,
+            text: group.name.clone(),
+            said: "shell-rename-the-group",
+            fault: None,
+        });
+    }
+
+    /// Raise the panel that asks for a name.
+    ///
+    /// The board comes up with the field, on the terms the archive's name
+    /// panel raises it: once, and not for somebody who has shown they have a
+    /// keyboard.
+    fn ask_for_the_group_name(&mut self, draft: GroupName) {
+        use crate::i18n::text;
+        let from = self.dialog_origin();
+        let raised = self.dialog.ask(
+            from,
+            Some(icons::FILE_FOLDER.to_string()),
+            group_name_lines(&draft),
+            vec![
+                menu::Entry::new(
+                    menu::Command::SteamNameTheGroup,
+                    text(if draft.id.is_none() {
+                        "shell-create"
+                    } else {
+                        "shell-rename"
+                    }),
+                )
+                .holds(),
+                menu::Entry::new(menu::Command::Dismiss, text("shell-cancel")),
+            ],
+            0,
+        );
+        if !raised {
+            tracing::warn!("the group's name could not be asked for");
+            return;
+        }
+        self.group_name = Some(draft);
+        self.osk
+            .offer_shell_field(Some(keyboard::Field::only("group-name")));
+        self.sync_surface_state();
+        self.needs_redraw = true;
+    }
+
+    /// Redraw the panel after a keystroke, or with a fault on it.
+    fn refresh_the_group_name_panel(&mut self) {
+        let Some(draft) = self.group_name.as_ref() else {
+            return;
+        };
+        self.dialog.say(group_name_lines(draft));
+        self.needs_redraw = true;
+    }
+
+    /// The name accepted: make the group, or change one's name.
+    ///
+    /// The file is written and read again, as every write to the client's own
+    /// groups is — see [`Shell::write_the_membership`] — and the panel goes
+    /// once it takes. A write the file would not take is said *on* the panel,
+    /// which stays up with the field in it: a button that folded the panel
+    /// under a complaint would leave the field nowhere.
+    fn accept_the_group_name(&mut self) {
+        use lxb_steam::collections::{self, Refused};
+        let Some(draft) = self.group_name.as_ref() else {
+            return;
+        };
+        let name = draft.text.trim().to_string();
+        if name.is_empty() {
+            if let Some(draft) = self.group_name.as_mut() {
+                draft.fault = Some("shell-group-needs-a-name");
+            }
+            self.refresh_the_group_name_panel();
+            return;
+        }
+        let (id, game) = (draft.id.clone(), draft.game);
+        let outcome = match lxb_steam::backend::Backend::chosen() {
+            Some(backend) => {
+                let root = backend.root();
+                let steam_id = self.steam.steam_id();
+                match &id {
+                    None => collections::create(root, steam_id, &name).and_then(|made| {
+                        match game {
+                            Some(app_id) => collections::add(root, steam_id, &made.id, app_id),
+                            None => Ok(()),
+                        }
+                    }),
+                    Some(id) => collections::rename(root, steam_id, id, &name),
+                }
+            }
+            None => Err(Refused::NoFile),
+        };
+        match outcome {
+            Ok(()) => {
+                tracing::info!(
+                    group = %name,
+                    renamed = id.is_some(),
+                    into_a_group = game.is_some(),
+                    "the client's groups were written"
+                );
+                self.group_name = None;
+                self.dialog.close();
+                self.steam.reread_collections();
+                self.shelve_games(self.steam.rows());
+                self.needs_redraw = true;
+            }
+            Err(refused) => {
+                tracing::warn!(?refused, "the client's own files would not take the group");
+                if let Some(draft) = self.group_name.as_mut() {
+                    draft.fault = Some(group_write_refusal_said(refused));
+                }
+                self.refresh_the_group_name_panel();
+            }
+        }
+    }
+
+    /// Ask before forgetting a group. The games stay: a group is a list of
+    /// games and not a place they live, which is the whole of why this asks.
+    fn ask_to_delete_the_group(&mut self, index: usize) {
+        use crate::i18n::text;
+        let Some(group) = self.collections().get(index) else {
+            return;
+        };
+        if !group.editable() {
+            return;
+        }
+        let name = group.name.clone();
+        let from = self.dialog_origin();
+        self.dialog.ask(
+            from,
+            Some(icons::FILE_FOLDER.to_string()),
+            vec![
+                dialog::Line::Heading(name),
+                dialog::Line::Note(text("shell-delete-group-question").to_string()),
+                dialog::Line::Note(text("shell-delete-group-why").to_string()),
+            ],
+            vec![
+                menu::Entry::new(
+                    menu::Command::SteamDeleteGroupNow(index),
+                    text("shell-delete"),
+                )
+                .grave(),
+                menu::Entry::new(menu::Command::Dismiss, text("shell-cancel")),
+            ],
+            0,
+        );
+        self.needs_redraw = true;
+    }
+
+    /// Forget it: the entry stays in the client's file, marked deleted, which
+    /// is how the client itself removes one — see
+    /// [`lxb_steam::collections::forget`].
+    fn delete_the_group(&mut self, index: usize) {
+        use lxb_steam::collections::{self, Refused};
+        let Some(group) = self.collections().get(index) else {
+            return;
+        };
+        if !group.editable() {
+            return;
+        }
+        let id = group.id.clone();
+        let outcome = match lxb_steam::backend::Backend::chosen() {
+            Some(backend) => {
+                collections::forget(backend.root(), self.steam.steam_id(), &id)
+            }
+            None => Err(Refused::NoFile),
+        };
+        match outcome {
+            Ok(()) => {
+                tracing::info!(group = %id, "the client's group was forgotten");
+                self.dialog.close();
+                self.steam.reread_collections();
+                self.shelve_games(self.steam.rows());
+                self.needs_redraw = true;
+            }
+            Err(refused) => {
+                tracing::warn!(?refused, "the client's own files would not take the group");
+                self.say_steam_would_not(crate::i18n::text(group_write_refusal_said(refused)));
+            }
+        }
+    }
+
     /// Put this game in a group, or take it out.
     ///
     /// Written only with the client stopped: it rewrites this file as its own
@@ -24221,19 +24533,7 @@ impl Shell {
     /// this answer — Steam, the sentence, and the reason in its own words —
     /// rather than a second one written to say the same thing about groups.
     fn say_the_group_write_was_refused(&mut self, refused: lxb_steam::collections::Refused) {
-        use lxb_steam::collections::Refused;
-        let why = match refused {
-            Refused::NoFile => "steam-group-write-no-file",
-            Refused::ChangesWaiting => "steam-group-write-changes-waiting",
-            Refused::NoSuchCollection => "steam-group-write-no-such-group",
-            Refused::NotEditable => "steam-group-write-not-editable",
-            // Not reachable from a membership change — a group is named when
-            // it is made, not when a game joins it — and answered like the
-            // disk that would not take the write, which is the same silence
-            // about why.
-            Refused::Nameless | Refused::Io => "steam-group-write-io",
-        };
-        self.say_steam_would_not(crate::i18n::text(why));
+        self.say_steam_would_not(crate::i18n::text(group_write_refusal_said(refused)));
     }
 
     /// The groups somebody made, each a row that puts the game in or takes it
@@ -43175,6 +43475,15 @@ fn steam_service_menu_rows(
                 .glyph(icons::SORT)
                 .group(1),
         );
+        // And the groups themselves, beside it: the same kind of answer about
+        // the same column — the order it is listed in, and the groups it is
+        // listed under — and the one place they are the subject rather than
+        // something a game is put into.
+        rows.push(
+            menu::Entry::new(menu::Command::SteamGroups, crate::i18n::text("shell-groups"))
+                .glyph(icons::FILE_FOLDER)
+                .group(1),
+        );
     }
     if has_client {
         let doing = lxb_steam::Doing::BigPicture;
@@ -43237,6 +43546,42 @@ fn steam_service_menu_rows(
 /// is about the column, Cancel is about the menu, and neither has anything to
 /// ask Steam — which is why the shorter menu on a machine with no client is
 /// still worth raising.
+/// A group's name being typed: the one being made, or the one being renamed.
+///
+/// Held from the press that raised the panel, for the reason [`Compressing`]
+/// holds its files: the bar underneath goes on living while the panel is up,
+/// and a create that read its name off the dialog when the button landed would
+/// be one that could make the wrong group.
+struct GroupName {
+    /// The group being renamed, and `None` for one that does not exist yet.
+    id: Option<String>,
+    /// The game to put in a group being made, where the panel was raised from
+    /// a game's own list.
+    game: Option<u32>,
+    /// What the field holds so far.
+    text: String,
+    /// What the panel says it is about: naming a new group or renaming one
+    /// that is there — two sentences over the same field.
+    said: &'static str,
+    /// Why the last press of the button did not take, where it did not. Said
+    /// on the panel, which stays up with the field in it.
+    fault: Option<&'static str>,
+}
+
+/// What the name panel says: what it is about, the fault under it where the
+/// last press did not take, and the field itself.
+fn group_name_lines(draft: &GroupName) -> Vec<dialog::Line> {
+    let mut lines = vec![dialog::Line::Heading(
+        crate::i18n::text(draft.said).to_string(),
+    )];
+    if let Some(fault) = draft.fault {
+        lines.push(dialog::Line::Note(crate::i18n::text(fault).to_string()));
+    }
+    lines.push(dialog::Line::Rule);
+    lines.push(dialog::Line::Entry(draft.text.clone()));
+    lines
+}
+
 /// The groups somebody made, each a row that puts the game in or takes it out
 /// — ticked where it is already in it.
 ///
@@ -43270,7 +43615,68 @@ fn group_membership_rows(
                 false => row,
             }
         })
+        .chain([menu::Entry::new(
+            menu::Command::SteamNewGroup(Some(app_id)),
+            crate::i18n::text("shell-new-group"),
+        )
+        .glyph(icons::ADD)
+        .group(1)])
         .collect()
+}
+
+/// The account's groups, as a list to manage: one row each, and the row that
+/// makes a new one.
+///
+/// Only the groups somebody made: a filter has no name to change and no list
+/// to forget. See [`lxb_steam::collections::Collection::editable`].
+fn groups_list_rows(groups: &[lxb_steam::collections::Collection]) -> Vec<menu::Entry> {
+    let mut rows: Vec<menu::Entry> = groups
+        .iter()
+        .enumerate()
+        .filter(|(_, group)| group.editable())
+        .map(|(index, group)| {
+            menu::Entry::new(menu::Command::SteamGroupSettings(index), group.name.clone())
+        })
+        .collect();
+    rows.push(
+        menu::Entry::new(
+            menu::Command::SteamNewGroup(None),
+            crate::i18n::text("shell-new-group"),
+        )
+        .glyph(icons::ADD)
+        .group(1),
+    );
+    rows
+}
+
+/// What can be done to one group.
+fn group_settings_rows(index: usize) -> Vec<menu::Entry> {
+    vec![
+        menu::Entry::new(
+            menu::Command::SteamRenameGroup(index),
+            crate::i18n::text("shell-rename"),
+        ),
+        menu::Entry::new(
+            menu::Command::SteamDeleteGroup(index),
+            crate::i18n::text("shell-delete"),
+        )
+        .grave(),
+    ]
+}
+
+/// The sentences for a write the client's own files would not take, one per
+/// reason — shared by the panel that reports a membership change and the one
+/// over a name being typed, which are the same refusals about the same file.
+fn group_write_refusal_said(refused: lxb_steam::collections::Refused) -> &'static str {
+    use lxb_steam::collections::Refused;
+    match refused {
+        Refused::NoFile => "steam-group-write-no-file",
+        Refused::ChangesWaiting => "steam-group-write-changes-waiting",
+        Refused::NoSuchCollection => "steam-group-write-no-such-group",
+        Refused::NotEditable => "steam-group-write-not-editable",
+        Refused::Nameless => "shell-group-needs-a-name",
+        Refused::Io => "steam-group-write-io",
+    }
 }
 
 /// `groups` is how many groups the account has at all — the client's own
@@ -44844,7 +45250,16 @@ mod steam_game_menu_tests {
             dynamic: false,
         }];
         for row in group_membership_rows(7, &groups) {
-            assert!(row.holds, "{:?} must hold the panel", row.command);
+            // The ticks hold it; the row that makes a new group is a way off
+            // it — it raises a panel of its own — and the one that ends the
+            // list lets it go.
+            let leaves = matches!(row.command, menu::Command::SteamNewGroup(_));
+            assert_eq!(
+                row.holds, !leaves,
+                "{:?} must {} the panel",
+                row.command,
+                if leaves { "close" } else { "hold" }
+            );
         }
     }
 
@@ -44868,7 +45283,7 @@ mod steam_game_menu_tests {
         ];
         let rows = group_membership_rows(7, &collections);
         let labels: Vec<&str> = rows.iter().map(|row| row.label.as_str()).collect();
-        assert_eq!(labels, vec!["Playing", "Later"]);
+        assert_eq!(labels, vec!["Playing", "Later", "New group…"]);
         assert!(matches!(
             rows[0].command,
             menu::Command::SteamGroupMembership(0, 7, false)
@@ -44879,6 +45294,57 @@ mod steam_game_menu_tests {
         ));
         assert_eq!(rows[0].glyph, Some(icons::CHOSEN));
         assert_eq!(rows[1].glyph, None);
+        // And the row that makes one, carrying the game the list is about:
+        // putting a game into a group nobody has made yet is one intention.
+        assert!(matches!(
+            rows[2].command,
+            menu::Command::SteamNewGroup(Some(7))
+        ));
+    }
+
+    /// The account's groups as a list to manage: one row per group somebody
+    /// made — the client's own filters are not offered to be renamed or
+    /// forgotten — and the row that makes a new one, under a rule.
+    #[test]
+    fn the_groups_list_is_the_groups_and_the_row_that_makes_one() {
+        let group = |id: &str, name: &str, dynamic: bool| {
+            lxb_steam::collections::Collection {
+                id: id.to_string(),
+                name: name.to_string(),
+                added: Vec::new(),
+                removed: Vec::new(),
+                dynamic,
+            }
+        };
+        let collections = vec![
+            group("uc-one", "Playing", false),
+            group("uc-filter", "Installed", true),
+            group("uc-two", "Later", false),
+        ];
+        let rows = groups_list_rows(&collections);
+        let labels: Vec<&str> = rows.iter().map(|row| row.label.as_str()).collect();
+        assert_eq!(labels, vec!["Playing", "Later", "New group…"]);
+        assert!(matches!(
+            rows[0].command,
+            menu::Command::SteamGroupSettings(0)
+        ));
+        assert!(matches!(
+            rows[1].command,
+            menu::Command::SteamGroupSettings(2)
+        ));
+        assert!(matches!(
+            rows[2].command,
+            menu::Command::SteamNewGroup(None)
+        ));
+        // Below the rule, as a way off the list rather than another group.
+        assert_eq!(rows[2].group, 1);
+
+        // And what one group offers: a new name, and the way to be forgotten.
+        let rows = group_settings_rows(1);
+        let labels: Vec<&str> = rows.iter().map(|row| row.label.as_str()).collect();
+        assert_eq!(labels, vec!["Rename", "Delete"]);
+        assert!(matches!(rows[0].command, menu::Command::SteamRenameGroup(1)));
+        assert!(matches!(rows[1].command, menu::Command::SteamDeleteGroup(1)));
     }
 
     fn labels(game: &apps::Game) -> Vec<String> {
@@ -46035,6 +46501,7 @@ mod steam_game_menu_tests {
                 "Refresh the library",
                 "Sign out",
                 "Sort",
+                "Groups",
                 "Open Steam",
                 "Steam diagnostics",
                 "Remove Steam",
@@ -50070,14 +50537,27 @@ fn parse_debug_group(raw: &str) -> Result<(String, Vec<u32>), String> {
     Ok((name, ids))
 }
 
+/// One thing a `--debug-actions` script asks for: a key, or a word typed into
+/// whatever field is up.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum DebugStep {
+    Key(Action),
+    Type(String),
+}
+
 /// Parse one `seconds:action` pair of `--debug-actions`.
-fn parse_timed_action(raw: &str) -> Result<(f32, Action), String> {
+fn parse_timed_action(raw: &str) -> Result<(f32, DebugStep), String> {
     let (at, name) = raw
         .split_once(':')
         .ok_or_else(|| format!("expected `seconds:action`, got {raw:?}"))?;
     let at: f32 = at
         .parse()
         .map_err(|_| format!("{at:?} is not a number of seconds"))?;
+    // A word to type, and the one action that carries something: `_` stands
+    // for the space the command line cannot hold.
+    if let Some(word) = name.strip_prefix("type:") {
+        return Ok((at, DebugStep::Type(word.replace('_', " "))));
+    }
     let action = match name {
         "guide" => Action::Guide,
         "keyboard" => Action::Keyboard,
@@ -50106,7 +50586,7 @@ fn parse_timed_action(raw: &str) -> Result<(f32, Action), String> {
         "volume-mute" => Action::VolumeMute,
         other => return Err(format!("unknown action {other:?}")),
     };
-    Ok((at, action))
+    Ok((at, DebugStep::Key(action)))
 }
 
 /// The four arrow keys, and nothing else that means a direction.
@@ -55145,10 +55625,19 @@ mod input_tests {
             .expect("a timed action list should parse");
         assert_eq!(
             cli.debug_actions,
-            vec![(2.0, Action::Guide), (3.5, Action::Right)]
+            vec![
+                (2.0, DebugStep::Key(Action::Guide)),
+                (3.5, DebugStep::Key(Action::Right))
+            ]
         );
         assert!(parse_timed_action("2:sideways").is_err());
         assert!(parse_timed_action("guide").is_err());
+        // And the one action that carries something: a word, with `_` where
+        // the command line cannot hold a space.
+        assert_eq!(
+            parse_timed_action("9:type:Nowa_grupa"),
+            Ok((9.0, DebugStep::Type("Nowa grupa".to_string())))
+        );
     }
 
     #[test]

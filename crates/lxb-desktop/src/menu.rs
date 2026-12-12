@@ -1016,6 +1016,27 @@ pub enum Command {
     /// Close this session's client so that the groups can be written — the
     /// button of the panel that says why. See `Shell::close_for_the_groups`.
     SteamCloseForGroups,
+    /// The account's own groups, as a list to manage — made, renamed,
+    /// forgotten.
+    SteamGroups,
+    /// Ask what a new group is to be called. Carries the game to put in it
+    /// where the question was raised from a game's own list: "put this game in
+    /// a new group" is one intention and not two.
+    SteamNewGroup(Option<u32>),
+    /// What can be done to one group. Carries where it stands in the list the
+    /// panel was built from.
+    SteamGroupSettings(usize),
+    /// Change one group's name: the panel, with the name it has now.
+    SteamRenameGroup(usize),
+    /// The name the panel was asking for, accepted. Which group it is about —
+    /// and whether it is a new one at all — is in the shell's own field, which
+    /// is where the letters are: a command travels by value, and a name being
+    /// typed changes with every keystroke.
+    SteamNameTheGroup,
+    /// Forget one group. Asked first: see [`Command::SteamDeleteGroupNow`].
+    SteamDeleteGroup(usize),
+    /// The confirmation of that.
+    SteamDeleteGroupNow(usize),
     /// The same game orders applied only to the Trophies library.
     RetroAchievementsConfigure,
     RetroAchievementsBack,
