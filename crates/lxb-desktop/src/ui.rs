@@ -17944,6 +17944,7 @@ mod tests {
     fn owned(app_id: u32, name: &str, installed: bool) -> Entry {
         Entry::Game(crate::apps::Game {
             ways: 1,
+            shortcut: false,
             progress: None,
             app_id,
             name: name.to_string(),
@@ -34451,6 +34452,7 @@ mod tests {
     fn what_a_search_found_is_drawn_as_rows_whatever_is_in_it() {
         let games = [Entry::Game(crate::apps::Game {
             ways: 1,
+            shortcut: false,
             progress: None,
             app_id: 10,
             name: "Portal".into(),

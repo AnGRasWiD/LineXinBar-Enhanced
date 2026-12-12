@@ -43049,10 +43049,17 @@ fn steam_game_menu_rows(game: &apps::Game) -> Vec<menu::Entry> {
         // arrived, and offering both would be two names for one thing. And not
         // one Steam is in the middle of writing to, which is the same fight
         // Verify above would pick.
+        //
+        // And not a non-Steam shortcut, which is a whole copy on the disk in
+        // every sense but this one: Steam's own uninstall does nothing to a
+        // shortcut, so a row offering it would be a row that does nothing. It
+        // is removed where it was added, in Valve's client — see
+        // [`lxb_steam::library::shortcuts_in`].
         if matches!(
             game.standing,
             Standing::Ready | Standing::UpdatePaused | Standing::Broken
         ) && !game.updating
+            && !game.shortcut
         {
             rows.push(
                 menu::Entry::new(
@@ -44316,6 +44323,7 @@ mod steam_game_menu_tests {
     fn doing(standing: lxb_steam::library::Standing, steam_client: bool) -> apps::Game {
         apps::Game {
             ways: 1,
+            shortcut: false,
             progress: None,
             app_id: 7,
             name: "Fixture".to_string(),

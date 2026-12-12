@@ -3693,6 +3693,7 @@ impl Steam {
             note,
             progress,
             ways: game.ways_here(),
+            shortcut: game.shortcut,
             // Neither a game on its way in nor one on its way out can be
             // started, and both are busy: one row state for the two of them,
             // because what the bar does about it is the same.

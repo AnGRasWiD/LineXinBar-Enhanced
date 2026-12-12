@@ -152,6 +152,113 @@ pub fn parse(text: &str) -> Node {
     Node::Block(top)
 }
 
+/// The same key-values in Valve's *binary* form, which is what the client
+/// writes its own settings in — and its non-Steam shortcuts.
+///
+/// A byte of type in front of every key, and a NUL after every string: `\0`
+/// opens a block, `\x08` closes one, `\x01` is a string, `\x02` a
+/// little-endian `i32`, `\x07` a little-endian `u64`. That is the whole of the
+/// format this shell has ever met in a file, and the types it has not — floats,
+/// colours, wide strings, pointers — end the read rather than being guessed
+/// at: a value invented for one of them would be a game in the column that does
+/// not exist. A number is kept as the string it would have been in the text
+/// form, so every reader here can go on asking for it the same way.
+///
+/// `None` only when the file does not open as a block at all, which is a file
+/// that is not this format; everything after that is read as far as it went,
+/// on the same terms as [`parse`].
+pub fn parse_binary(bytes: &[u8]) -> Option<Node> {
+    let mut input = Binary { bytes, at: 0 };
+    // The file opens with the root block's own key, written like any other —
+    // and kept, so that what comes back has the same shape [`parse`] gives:
+    // one outer block with its name still on it.
+    if input.byte()? != OPEN {
+        return None;
+    }
+    let root = input.string()?;
+    let mut top = BTreeMap::new();
+    top.insert(root, Node::Block(input.entries()?));
+    Some(Node::Block(top))
+}
+
+const OPEN: u8 = 0x00;
+const STRING: u8 = 0x01;
+const INT32: u8 = 0x02;
+const UINT64: u8 = 0x07;
+const END: u8 = 0x08;
+
+struct Binary<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl Binary<'_> {
+    fn byte(&mut self) -> Option<u8> {
+        let byte = *self.bytes.get(self.at)?;
+        self.at += 1;
+        Some(byte)
+    }
+
+    /// One NUL-terminated string, decoded as a whole rather than a byte at a
+    /// time — see [`Input::token`] for the game with a trademark sign in its
+    /// name.
+    fn string(&mut self) -> Option<String> {
+        let start = self.at;
+        let end = self.bytes[start..].iter().position(|byte| *byte == 0)? + start;
+        self.at = end + 1;
+        Some(String::from_utf8_lossy(&self.bytes[start..end]).into_owned())
+    }
+
+    fn i32(&mut self) -> Option<i32> {
+        let bytes = self.bytes.get(self.at..self.at + 4)?;
+        self.at += 4;
+        Some(i32::from_le_bytes(bytes.try_into().ok()?))
+    }
+
+    fn u64(&mut self) -> Option<u64> {
+        let bytes = self.bytes.get(self.at..self.at + 8)?;
+        self.at += 8;
+        Some(u64::from_le_bytes(bytes.try_into().ok()?))
+    }
+
+    /// The entries of one block, up to its `\x08` — or the end of the file,
+    /// which is the same truncation the text reader tolerates.
+    fn entries(&mut self) -> Option<BTreeMap<String, Node>> {
+        let mut block = BTreeMap::new();
+        loop {
+            let kind = match self.byte() {
+                Some(kind) => kind,
+                None => return Some(block),
+            };
+            match kind {
+                END => return Some(block),
+                OPEN => {
+                    let key = self.string()?;
+                    block.insert(key, Node::Block(self.entries()?));
+                }
+                STRING => {
+                    let key = self.string()?;
+                    let value = self.string()?;
+                    block.insert(key, Node::Value(value));
+                }
+                INT32 => {
+                    let key = self.string()?;
+                    let value = self.i32()?;
+                    block.insert(key, Node::Value(value.to_string()));
+                }
+                UINT64 => {
+                    let key = self.string()?;
+                    let value = self.u64()?;
+                    block.insert(key, Node::Value(value.to_string()));
+                }
+                // A type this reader has never met. The file stops meaning
+                // anything at that byte, and what was read stands.
+                _ => return Some(block),
+            }
+        }
+    }
+}
+
 /// Write a tree back out in the form Valve's own files are written in.
 ///
 /// Tabs for the indent and two of them between a key and its value, because
@@ -469,5 +576,49 @@ mod tests {
             "a block is not a string"
         );
         assert_eq!(node.block(&["AppState", "nothing"]).count(), 0);
+    }
+
+    /// Valve's *binary* form, read back as the tree the text form gives.
+    ///
+    /// The shape the client writes its non-Steam shortcuts in — see
+    /// [`parse_binary`], which is what reads them, and issue #20.
+    #[test]
+    fn the_binary_form_reads_back_as_the_same_tree() {
+        let mut bytes = Vec::new();
+        // A block: a type byte, the key, then its entries.
+        bytes.push(0x00);
+        bytes.extend_from_slice(b"shortcuts\0");
+        bytes.push(0x00);
+        bytes.extend_from_slice(b"0\0");
+        // A signed 32-bit id: a shortcut's is the low half of a hash, so half
+        // of them are negative.
+        bytes.push(0x02);
+        bytes.extend_from_slice(b"appid\0");
+        bytes.extend_from_slice(&(-42i32).to_le_bytes());
+        bytes.push(0x01);
+        bytes.extend_from_slice(b"AppName\0");
+        bytes.extend_from_slice(b"A Game\0");
+        bytes.push(0x02);
+        bytes.extend_from_slice(b"IsHidden\0");
+        bytes.extend_from_slice(&0i32.to_le_bytes());
+        // And the ends: one for the entry, one for the root.
+        bytes.push(0x08);
+        bytes.push(0x08);
+
+        let node = parse_binary(&bytes).expect("a block");
+        assert_eq!(node.string(&["shortcuts", "0", "AppName"]), Some("A Game"));
+        assert_eq!(node.string(&["shortcuts", "0", "appid"]), Some("-42"));
+        assert_eq!(node.number(&["shortcuts", "0", "IsHidden"]), Some(0));
+
+        // A type this reader has never met ends the read where it stands,
+        // which is the same truncation the text reader tolerates.
+        let mut cut = bytes.clone();
+        let last = cut.len() - 3;
+        cut[last] = 0x7f;
+        let node = parse_binary(&cut).expect("a block, however short");
+        assert_eq!(node.string(&["shortcuts", "0", "AppName"]), Some("A Game"));
+
+        // And a file that is not this format at all is nothing.
+        assert_eq!(parse_binary(b"not a binary vdf"), None);
     }
 }

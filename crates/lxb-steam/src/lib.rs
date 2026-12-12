@@ -2713,9 +2713,10 @@ fn restore(
         let _ = events.send(Event::LibraryAsOf(
             remembered.as_ref().map(|restored| restored.read_at),
         ));
-        let _ = events.send(Event::Library(library::merge(
-            owned.clone(),
-            &installed_now().games,
+        let _ = events.send(Event::Library(the_library(
+            &owned,
+            &installed_now(),
+            stored.steam_id,
         )));
     }
 
@@ -4130,6 +4131,26 @@ struct OnTheDisk {
     games: std::collections::BTreeMap<u32, library::Installed>,
 }
 
+/// The library as every announcement of it is made.
+///
+/// The account's own games with what is on the disk folded in — see
+/// [`library::merge`] — and then the client's non-Steam shortcuts beside them:
+/// games somebody added to Steam by hand, which Steam plays like any other and
+/// which the column would otherwise be the one place not to show. See
+/// [`library::shortcuts_in`], which is where they are read from, and issue #20.
+///
+/// Read from the disk on every announcement rather than remembered, for the
+/// reason everything else here is: a shortcut added or removed in Steam's own
+/// window is one the column has to agree with by the next look, and there is
+/// nothing to watch for it but the file itself.
+fn the_library(owned: &[library::Game], on_the_disk: &OnTheDisk, steam_id: u64) -> Vec<library::Game> {
+    let mut games = library::merge(owned.to_vec(), &on_the_disk.games);
+    if let Some(root) = &on_the_disk.root {
+        games.extend(library::shortcuts_in(root, Some(steam_id)));
+    }
+    library::sorted(games)
+}
+
 /// Look at the disk now rather than at the next interval.
 ///
 /// Something has just been asked of it that changes what a row says, and
@@ -5098,9 +5119,10 @@ fn answer_cm(
             take_back_any_offline_mode(&stored.account);
             let _ = events.send(Event::Reach(Reach::Online));
             if client::Where::find().is_some() {
-                let _ = events.send(Event::Library(library::merge(
-                    owned.clone(),
-                    &installed_now().games,
+                let _ = events.send(Event::Library(the_library(
+                    &owned,
+                    &installed_now(),
+                    stored.steam_id,
                 )));
             }
             State::In {
@@ -5146,9 +5168,10 @@ fn answer_cm(
             // Not a memory any more: what is on the screen is what Steam just
             // said, and a row dating it would be dating the present.
             let _ = events.send(Event::LibraryAsOf(None));
-            let _ = events.send(Event::Library(library::merge(
-                owned.clone(),
-                &installed_now().games,
+            let _ = events.send(Event::Library(the_library(
+                &owned,
+                &installed_now(),
+                stored.steam_id,
             )));
             let _ = events.send(Event::LibraryLoading(false));
             State::In {
@@ -5703,7 +5726,7 @@ fn advance(
                 // gone out from under it can never finish, and is not this
                 // session's to report on any more.
                 watching.the_backend_is_now(on_the_disk.root.as_deref());
-                let installed = on_the_disk.games;
+                let installed = &on_the_disk.games;
                 // What this session asked for, first: a row that is counting
                 // up has to be told before the column it sits in is replaced.
                 // What Valve's client says about the download it is running,
@@ -5717,7 +5740,7 @@ fn advance(
                     true => webui::downloading().ok().flatten(),
                     false => None,
                 };
-                watching.report(&installed, live, events);
+                watching.report(installed, live, events);
                 // Asked of the disk as well as of this session's own jobs. A
                 // download somebody started in Steam's own window has a row
                 // here counting up exactly like one started from the bar, and
@@ -5725,7 +5748,11 @@ fn advance(
                 let moving = watching.anything_is_moving()
                     || installed.values().any(|game| game.standing.moving());
                 if has_client {
-                    let _ = events.send(Event::Library(library::merge(owned.clone(), &installed)));
+                    let _ = events.send(Event::Library(the_library(
+                        &owned,
+                        &on_the_disk,
+                        stored.steam_id,
+                    )));
                 }
                 next_installed = now
                     + match moving {

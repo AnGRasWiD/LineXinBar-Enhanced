@@ -847,6 +847,15 @@ pub struct Game {
     /// [`lxb_steam::library::Game::ways_here`]. One, for everything that is
     /// not a Steam game and for most that are.
     pub ways: usize,
+    /// Whether this row is one of Valve's client's non-Steam shortcuts rather
+    /// than something the store sold — see
+    /// [`lxb_steam::library::shortcuts_in`].
+    ///
+    /// One thing is decided by it, and it is not how the row is drawn: a
+    /// shortcut is a game like any other. It is that a shortcut cannot be
+    /// removed from here — Steam's own `uninstall` does nothing to one — so the
+    /// menu over the row does not offer the row that would ask it to.
+    pub shortcut: bool,
     /// Whether a download that says it is running has written nothing for an
     /// hour.
     ///
@@ -4561,6 +4570,7 @@ mod tests {
     fn game(app_id: u32, name: &str, installed: bool) -> Entry {
         Entry::Game(Game {
             ways: 1,
+            shortcut: false,
             progress: None,
             app_id,
             name: name.to_string(),

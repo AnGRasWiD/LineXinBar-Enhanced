@@ -512,6 +512,7 @@ mod tests {
     fn game(app_id: u32, name: &str) -> Entry {
         Entry::Game(Game {
             ways: 1,
+            shortcut: false,
             progress: None,
             app_id,
             name: name.into(),

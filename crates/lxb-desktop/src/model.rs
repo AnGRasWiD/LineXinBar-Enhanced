@@ -4844,6 +4844,7 @@ mod tests {
     fn game(app_id: u32, name: &str, installed: bool) -> Entry {
         Entry::Game(crate::apps::Game {
             ways: 1,
+            shortcut: false,
             progress: None,
             app_id,
             name: name.into(),

@@ -55,6 +55,15 @@ pub struct Game {
     pub size_on_disk: u64,
     /// Where it is, for the ones that are somewhere.
     pub install_path: Option<PathBuf>,
+    /// Whether this row is one of the client's own non-Steam shortcuts rather
+    /// than something the store sold — see [`shortcuts_in`].
+    ///
+    /// Nothing on the row is drawn from it: a shortcut is a game like any
+    /// other, and the column lists it, starts it and plays it the same way.
+    /// What it is for is the one thing that cannot be done to a shortcut from
+    /// here — Steam's own `uninstall` does nothing to one — so the shell must
+    /// not offer the row that would ask it to.
+    pub shortcut: bool,
     /// How long the account has played it, in minutes, ever.
     pub playtime_minutes: u32,
     /// When the account last played it, as Steam counts seconds. Zero for a
@@ -216,6 +225,7 @@ impl Game {
             installed: false,
             size_on_disk: 0,
             install_path: None,
+            shortcut: false,
             playtime_minutes,
             last_played: 0,
             updating: false,
@@ -911,6 +921,107 @@ pub fn installed_in(libraries: &[PathBuf]) -> BTreeMap<u32, Installed> {
         }
     }
     found
+}
+
+/// The client's non-Steam shortcuts: games somebody added to Steam by hand.
+///
+/// They live in the client's own binary key-values, one `shortcuts.vdf` per
+/// account that has signed in on this machine, under `userdata/<id>/config/`.
+/// Steam plays a shortcut exactly as it plays a game it sold — the same launch
+/// URL, the same overlay, the same Proton — so a column that listed only what
+/// the store knows would be the one place that disagreed with the client the
+/// user set them up in. See issue #20.
+///
+/// The signed-in account's own file is read where the shell knows which account
+/// that is; a session with no account falls back to the file written to most
+/// recently, which on a one-account machine is the same file. A shortcut the
+/// client was told to hide is left out, which is what Steam's own library does
+/// with it.
+pub fn shortcuts_in(root: &Path, steam_id: Option<u64>) -> Vec<Game> {
+    let Some(bytes) = shortcuts_file(root, steam_id).and_then(|file| std::fs::read(file).ok())
+    else {
+        return Vec::new();
+    };
+    let Some(shortcuts) = vdf::parse_binary(&bytes) else {
+        return Vec::new();
+    };
+    let mut games = Vec::new();
+    for (_, entry) in shortcuts.block(&["shortcuts"]) {
+        let vdf::Node::Block(_) = entry else { continue };
+        let Some(name) = entry.string(&["AppName"]) else {
+            continue;
+        };
+        // The id is written as a signed 32-bit number — a shortcut's id is the
+        // low half of a hash, so half of them are negative — and what Steam
+        // launches it by is the same bits read unsigned.
+        let Some(app_id) = entry
+            .string(&["appid"])
+            .and_then(|id| id.parse::<i32>().ok())
+            .map(|id| id as u32)
+        else {
+            continue;
+        };
+        // `IsHidden` is the client's own "do not list this", honoured for the
+        // reason every other flag of the client's is: the user said so, in
+        // Steam, and a column that showed it anyway would be arguing with them.
+        if entry.number(&["IsHidden"]).unwrap_or(0) != 0 {
+            continue;
+        }
+        let mut game = Game::new(app_id, name.to_string(), 0);
+        // A shortcut is on the disk in the only sense that matters here: there
+        // is nothing to fetch, and pressing it starts it. Whether the thing it
+        // points at is still there is the client's to find out when it tries —
+        // the path it points at is often a Windows one, under Proton, and this
+        // shell reading it as a file to check would be reading it wrong.
+        game.installed = true;
+        game.standing = Standing::Ready;
+        game.fully_installed = true;
+        game.install_path = entry
+            .string(&["StartDir"])
+            .map(|dir| PathBuf::from(dir.trim_matches('"')))
+            .filter(|dir| dir.is_dir());
+        game.install_dir = game
+            .install_path
+            .as_ref()
+            .and_then(|dir| dir.file_name())
+            .and_then(|name| name.to_str())
+            .map(str::to_owned);
+        game.last_played = entry.number(&["LastPlayTime"]).unwrap_or(0) as u32;
+        game.shortcut = true;
+        games.push(game);
+    }
+    sorted(games)
+}
+
+/// The `shortcuts.vdf` to read: the signed-in account's own where the shell
+/// knows which account that is, and otherwise the one written to most recently.
+///
+/// Most recently *written*, not most recently read: the client writes the file
+/// every time a shortcut is added, removed or played, so on a machine with two
+/// accounts the one whose shortcuts were touched last is the one somebody is
+/// using. A tie is impossible in practice and harmless if it happens.
+fn shortcuts_file(root: &Path, steam_id: Option<u64>) -> Option<PathBuf> {
+    let userdata = root.join("userdata");
+    if let Some(id) = steam_id {
+        let mine = userdata
+            .join(id.to_string())
+            .join("config")
+            .join("shortcuts.vdf");
+        if mine.is_file() {
+            return Some(mine);
+        }
+    }
+    let mut newest: Option<(std::time::SystemTime, PathBuf)> = None;
+    for entry in std::fs::read_dir(&userdata).ok()?.flatten() {
+        let file = entry.path().join("config").join("shortcuts.vdf");
+        let Ok(when) = file.metadata().and_then(|meta| meta.modified()) else {
+            continue;
+        };
+        if newest.as_ref().is_none_or(|(had, _)| when > *had) {
+            newest = Some((when, file));
+        }
+    }
+    newest.map(|(_, file)| file)
 }
 
 /// What one `appmanifest_<id>.acf` says.
@@ -2630,6 +2741,91 @@ mod tests {
                 },
             ]
         );
+    }
+
+    /// A `shortcuts.vdf` of the shape the client writes: one entry per
+    /// shortcut, keyed by its number, in the binary form — a type byte, then
+    /// NUL-terminated keys and values. See [`vdf::parse_binary`].
+    fn shortcuts_vdf(entries: &[(i32, &str, i32, &str)]) -> Vec<u8> {
+        const BLOCK: u8 = 0x00;
+        const STRING: u8 = 0x01;
+        const INT32: u8 = 0x02;
+        const END: u8 = 0x08;
+        fn text(bytes: &mut Vec<u8>, value: &str) {
+            bytes.extend_from_slice(value.as_bytes());
+            bytes.push(0);
+        }
+        let mut bytes = Vec::new();
+        bytes.push(BLOCK);
+        text(&mut bytes, "shortcuts");
+        for (index, (app_id, name, hidden, start_dir)) in entries.iter().enumerate() {
+            bytes.push(BLOCK);
+            text(&mut bytes, &index.to_string());
+            bytes.push(INT32);
+            text(&mut bytes, "appid");
+            bytes.extend_from_slice(&app_id.to_le_bytes());
+            bytes.push(STRING);
+            text(&mut bytes, "AppName");
+            text(&mut bytes, name);
+            bytes.push(INT32);
+            text(&mut bytes, "IsHidden");
+            bytes.extend_from_slice(&hidden.to_le_bytes());
+            bytes.push(STRING);
+            text(&mut bytes, "StartDir");
+            text(&mut bytes, start_dir);
+            bytes.push(END);
+        }
+        bytes.push(END);
+        bytes
+    }
+
+    /// The client's own non-Steam shortcuts are games like any other, and they
+    /// are listed as such: issue #20, where somebody's whole Proton library
+    /// lives in them.
+    ///
+    /// The signed id is read as the unsigned one Steam launches by, a hidden
+    /// shortcut is left out the way Steam's own library leaves it out, and the
+    /// account's own file is the one read where the shell knows which account
+    /// it is — with the file written to most recently standing in where it
+    /// does not.
+    #[test]
+    fn the_clients_non_steam_shortcuts_are_read_as_games() {
+        let root = std::env::temp_dir().join(format!(
+            "lxb-steam-shortcuts-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let config = root.join("userdata").join("12345").join("config");
+        std::fs::create_dir_all(&config).expect("a scratch directory");
+        let installed_at = root.join("Games").join("A Game");
+        std::fs::create_dir_all(&installed_at).expect("a scratch directory");
+        std::fs::write(
+            config.join("shortcuts.vdf"),
+            shortcuts_vdf(&[
+                (-42, "A Game", 0, &installed_at.display().to_string()),
+                (7, "Hidden", 1, ""),
+            ]),
+        )
+        .expect("a shortcuts file");
+
+        for (name, games) in [
+            ("the account's own file", shortcuts_in(&root, Some(12345))),
+            ("the one written last", shortcuts_in(&root, None)),
+        ] {
+            assert_eq!(games.len(), 1, "{name}: {games:?}");
+            let game = &games[0];
+            assert_eq!(game.app_id, (-42i32) as u32, "{name}: the launch id");
+            assert_eq!(game.name, "A Game", "{name}");
+            assert!(game.installed, "{name}");
+            assert_eq!(game.standing, Standing::Ready, "{name}");
+            assert!(game.shortcut, "{name}: so no Uninstall is offered");
+            assert_eq!(game.install_dir.as_deref(), Some("A Game"), "{name}");
+        }
+
+        // A machine with no shortcuts file at all is a machine with no
+        // shortcuts, not a failure.
+        std::fs::remove_dir_all(&root).ok();
+        assert!(shortcuts_in(&root, Some(12345)).is_empty());
     }
 
     #[test]
