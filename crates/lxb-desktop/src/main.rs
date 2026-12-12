@@ -47,6 +47,7 @@ mod files;
 mod friends;
 mod gpu;
 mod guide;
+mod groups;
 mod heroic;
 mod i18n;
 mod icons;
