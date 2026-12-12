@@ -12,7 +12,7 @@
 //!  { "key": "user-collections.uc-0123456789ab",
 //!    "timestamp": 1795281087,
 //!    "value": "{\"id\":\"uc-0123456789ab\",\"name\":\"A Group\",\"added\":[440],\"removed\":[]}",
-//!    "version": 1212 }]
+//!    "version": "1212" }]
 //! ```
 //!
 //! Read for the shell's own grouping and written by it: a group made in this
@@ -314,7 +314,47 @@ struct Entry {
     #[serde(default, skip_serializing_if = "is_false")]
     is_deleted: bool,
     #[serde(default)]
-    version: u64,
+    version: Version,
+}
+
+/// The entry's own version, which the client writes as a *string* — `"1185"`
+/// — while this shell counts in numbers. Read either way, and written the way
+/// the client writes it: the file belongs to the client and its cloud, and a
+/// bare number where its own reader expects a string is a change it may well
+/// drop.
+///
+/// Found on the real thing rather than reasoned about: every one of the 130
+/// entries of an account's own file on 2026-12-12 carried `"version": "…"`,
+/// and a reader that insisted on a number read *none* of them — the whole
+/// list failed to parse, which came out as an account with no groups at all
+/// and as a write refused for a file that was right there.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+struct Version(u64);
+
+impl<'de> serde::Deserialize<'de> for Version {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        let number = match &value {
+            serde_json::Value::Number(number) => number.as_u64(),
+            serde_json::Value::String(text) => text.trim().parse::<u64>().ok(),
+            _ => None,
+        };
+        number.map(Version).ok_or_else(|| {
+            serde::de::Error::custom("a version must be a number, or a number in a string")
+        })
+    }
+}
+
+impl serde::Serialize for Version {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(&self.0.to_string())
+    }
 }
 
 fn is_false(value: &bool) -> bool {
@@ -383,13 +423,15 @@ impl File {
 
     /// The next version any entry may take: one past the highest the file has,
     /// which is also the number the namespace's own mapping carries.
-    fn next_version(&self) -> u64 {
-        self.entries
-            .iter()
-            .map(|(_, entry)| entry.version)
-            .max()
-            .unwrap_or(0)
-            + 1
+    fn next_version(&self) -> Version {
+        Version(
+            self.entries
+                .iter()
+                .map(|(_, entry)| entry.version.0)
+                .max()
+                .unwrap_or(0)
+                + 1,
+        )
     }
 
     /// An id no collection in this file uses.
@@ -448,7 +490,7 @@ impl File {
         std::fs::rename(&temporary, path).map_err(|_| Refused::Io)?;
         // And the namespace's own number moved with the entries', which is
         // what the client left the two of them as. See the module note.
-        let _ = raise_namespace(path, self.next_version() - 1);
+        let _ = raise_namespace(path, self.next_version().0.saturating_sub(1));
         tracing::info!(
             path = %path.display(),
             backup = %backup.display(),
@@ -571,25 +613,25 @@ mod tests {
                 "key": "user-collections.uc-aaaa",
                 "timestamp": 1_700_000_000u64,
                 "value": document("uc-aaaa", "Group A", &[440, 620], false),
-                "version": 12u64,
+                "version": "12",
             }],
             ["user-collections.uc-bbbb", {
                 "key": "user-collections.uc-bbbb",
                 "timestamp": 1_700_000_000u64,
                 "value": document("uc-bbbb", "Installed", &[], true),
-                "version": 13u64,
+                "version": "13",
             }],
             ["user-collections.uc-cccc", {
                 "key": "user-collections.uc-cccc",
                 "timestamp": 1_700_000_000u64,
                 "is_deleted": true,
-                "version": 14u64,
+                "version": "14",
             }],
             ["showcases.0", {
                 "key": "showcases.0",
                 "timestamp": 1_700_000_000u64,
                 "value": "{\"name\":\"Showcase\"}",
-                "version": 11u64,
+                "version": "11",
             }],
         ])
         .to_string()
@@ -649,7 +691,8 @@ mod tests {
         assert!(text.contains("showcases.0"), "the client's own key survives");
         // Two changes were written and one was nothing: the second `add` of
         // the same game left the file alone, so the version moved twice.
-        assert!(text.contains("\"version\":16"), "the next version: {text}");
+        // As a string, the way the client writes it — see [`Version`].
+        assert!(text.contains("\"version\":\"16\""), "the next version: {text}");
         assert!(
             directory.join("cloud-storage-namespace-1.json.lxb-backup").is_file(),
             "what was there is kept beside it"
@@ -717,5 +760,39 @@ mod tests {
             add(&root, Some(12345), "uc-aaaa", 1),
             Err(Refused::NoFile)
         );
+    }
+
+    /// An entry's version reads as a number or as a number in a string.
+    ///
+    /// Both shapes exist in the wild — the client writes strings, and this
+    /// shell's first reader wrote numbers — and the reader that took one and
+    /// not the other read *no* entry of a real file, which came out as an
+    /// account with no groups at all. See [`Version`].
+    #[test]
+    fn a_version_reads_either_way_round() {
+        let entry = |id: &str, name: &str, version: serde_json::Value| {
+            serde_json::json!([format!("user-collections.{id}"), {
+                "key": format!("user-collections.{id}"),
+                "timestamp": 1_700_000_000u64,
+                "value": serde_json::to_string(&serde_json::json!({
+                    "id": id,
+                    "name": name,
+                    "added": [],
+                    "removed": [],
+                }))
+                .unwrap(),
+                "version": version,
+            }])
+        };
+        let text = serde_json::to_string(&serde_json::json!([
+            entry("uc-number", "As a number", serde_json::json!(12)),
+            entry("uc-string", "As a string", serde_json::json!("13")),
+        ]))
+        .unwrap();
+        let names: Vec<String> = collections_of(&text)
+            .into_iter()
+            .map(|group| group.name)
+            .collect();
+        assert_eq!(names, vec!["As a number", "As a string"]);
     }
 }
