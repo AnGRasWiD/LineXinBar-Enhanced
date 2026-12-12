@@ -1008,12 +1008,14 @@ struct Cli {
     debug_display_modes: Vec<(String, Vec<settings::Offered>)>,
 
     /// Pretend this account was signed in to Steam and owned these games, as a
-    /// comma-separated list of `name[:installed[:percent]]`
-    /// (`--debug-steam-library 'A Game:1,Coming Down:0:40'`).
+    /// comma-separated list of `name[:installed[:percent|state]]`
+    /// (`--debug-steam-library 'A Game:1,Coming Down:0:40,Waiting:0:queued'`).
     ///
     /// The percentage puts a game part-way through a download, which is the
     /// one row state that cannot be reached by inventing a library alone: it is
-    /// what the bar under the row is drawn from.
+    /// what the bar under the row is drawn from. A word in its place names a
+    /// standing instead — `queued`, `checking`, `paused` — for the states that
+    /// are about a card or a row rather than a bar.
     ///
     /// Development aid, and needed for the reason the two above are: the Steam
     /// column is built out of somebody's library, so it cannot be looked at —
@@ -1021,7 +1023,7 @@ struct Cli {
     /// rows are invented and are marked as such in the log; nothing is asked
     /// of Steam for them and nothing they name can be started.
     #[arg(long, hide = true, value_delimiter = ',', value_parser = parse_debug_game)]
-    debug_steam_library: Vec<(String, std::primitive::bool, Option<u8>)>,
+    debug_steam_library: Vec<(String, std::primitive::bool, Option<steam::Invented>)>,
 
     /// Pretend the client has these groups, as a comma-separated list of
     /// `name:1:2:3` (`--debug-steam-collections 'Group A:1:2,Group B:3'`).
@@ -1167,8 +1169,8 @@ fn unpack_and_exit(named: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// `name[:installed[:percent]]`, for `--debug-steam-library`.
-fn parse_debug_game(raw: &str) -> Result<(String, bool, Option<u8>), String> {
+/// `name[:installed[:percent|state]]`, for `--debug-steam-library`.
+fn parse_debug_game(raw: &str) -> Result<(String, bool, Option<steam::Invented>), String> {
     // `…:0` or `…:1` peeled off the end, or nothing at all: a colon is part of
     // a great many game names, so one that is not followed by a flag is part of
     // the name.
@@ -1177,22 +1179,48 @@ fn parse_debug_game(raw: &str) -> Result<(String, bool, Option<u8>), String> {
         matches!(flag.trim(), "0" | "1").then(|| (name, flag.trim() == "1"))
     }
 
-    // The percentage is peeled first, being the outermost field, and only where
-    // a flag is still under it — so a game genuinely called "Portal 2: 50"
-    // keeps its name.
+    // What the game is doing is peeled first, being the outermost field, and
+    // only where a flag is still under it — so a game genuinely called
+    // "Portal 2: 50" keeps its name. A percentage is a first download part way
+    // through; a word is one of the standings, for the states a bar cannot say
+    // — a download waiting its turn, a check over a copy that is here.
     let peeled = raw
         .rsplit_once(':')
-        .and_then(|(head, share)| Some((flagged(head)?, share.trim().parse::<u8>().ok()?)))
-        .filter(|(_, share)| *share <= 100);
-    let ((name, installed), share) = match peeled {
-        Some((named, share)) => (named, Some(share)),
+        .and_then(|(head, what)| Some((flagged(head)?, invented_from(what.trim())?)));
+    let ((name, installed), doing) = match peeled {
+        Some((named, doing)) => (named, Some(doing)),
         None => (flagged(raw).unwrap_or((raw, false)), None),
     };
     let name = name.trim();
     if name.is_empty() {
         return Err(format!("{raw:?} names no game"));
     }
-    Ok((name.to_string(), installed, share))
+    Ok((name.to_string(), installed, doing))
+}
+
+/// What the last field of a `--debug-steam-library` game names, where it names
+/// anything: a percentage through a first download, or a standing by name.
+///
+/// A number out of range names nothing, exactly as a word that is not a
+/// standing does — the whole of it is the game's name again, which is what
+/// keeps a title with a colon in it working. See [`steam::Invented`].
+fn invented_from(word: &str) -> Option<steam::Invented> {
+    if let Ok(share) = word.parse::<u8>() {
+        return (share <= 100).then_some(steam::Invented::Share(share));
+    }
+    let standing = match word {
+        "queued" => lxb_steam::library::Standing::Queued,
+        "downloading" => lxb_steam::library::Standing::Downloading,
+        "updating" => lxb_steam::library::Standing::Updating,
+        "checking" | "validating" => lxb_steam::library::Standing::Validating,
+        "paused" => lxb_steam::library::Standing::Paused,
+        "update-paused" => lxb_steam::library::Standing::UpdatePaused,
+        "broken" => lxb_steam::library::Standing::Broken,
+        "removing" | "uninstalling" => lxb_steam::library::Standing::Uninstalling,
+        "ready" | "installed" => lxb_steam::library::Standing::Ready,
+        _ => return None,
+    };
+    Some(steam::Invented::Doing(standing))
 }
 
 /// `name:peak:gamut:exact`, for `--debug-hdr-displays`.
@@ -42194,8 +42222,9 @@ impl Shell {
     ///
     /// The card going is not by itself a finish. Steam pausing a download takes
     /// the card away too, and so does a copy turning out to need repairing, and
-    /// neither is anything to announce — so the game has to be **playable** on
-    /// the disk before a word is said. That is the whole of the test.
+    /// neither is anything to announce — so the game has to have **arrived**
+    /// before a word is said, which is narrower than playable: a paused update
+    /// leaves a copy that would play right now. See [`a_download_arrived`].
     /// The launchers being set up right now, as cards for the corner.
     ///
     /// A launcher is not a game: it has its own mark and its own name, and no
@@ -42357,12 +42386,14 @@ impl Shell {
     fn a_download_ended(&mut self, now: Option<u32>) {
         let was = self.download_on_the_card;
         self.download_on_the_card = now;
-        // Whether the game that has left the card is on the disk and ready to
-        // play. Looked up here, because the rule below is about *what to do*
-        // and has no library to ask.
+        // Whether the game that has left the card arrived, which is not the
+        // same question as whether it can be played: a game whose *update*
+        // somebody paused is playable and has not arrived. Looked up here,
+        // because the rule below is about *what to do* and has no library to
+        // ask.
         let finished = was
             .and_then(|app_id| self.steam.game(app_id))
-            .is_some_and(|game| game.standing.playable());
+            .is_some_and(|game| a_download_arrived(game.standing));
         let (announce, said) =
             a_finished_download(was, now, finished, self.said_a_download_finished);
         self.said_a_download_finished = said;
@@ -48760,6 +48791,19 @@ fn lattice_music_wanted(has_panel: bool, apps_open: bool, handing_over: bool) ->
 /// can arrive mid-launch. Refusing the press with the menu already up would
 /// turn the button that gets the user out of everything into the one that
 /// trapped them there.
+/// Whether the game a download card has just lost is one that arrived.
+///
+/// [`Standing::Ready`] and nothing else, which is deliberately narrower than
+/// the library's `playable`. **A game whose update somebody paused is
+/// playable** — the whole of the copy that was there before is still there —
+/// and Steam takes the card away the moment it stops moving bytes for it, so a
+/// rule that asked only whether the game could be played announced "the
+/// download has finished" over one that had not. What has arrived is on the
+/// disk, entire, and Steam has nothing left in hand for it.
+fn a_download_arrived(standing: lxb_steam::library::Standing) -> bool {
+    standing == lxb_steam::library::Standing::Ready
+}
+
 /// Which finished download to announce, and what to remember having said.
 ///
 /// `was` and `now` are the game the download card was about last pass and this
@@ -55920,8 +55964,8 @@ mod input_tests {
         assert!(UNTIL_A_WINDOW_IS_A_QUESTION > lxb_steam::webui::UNTIL_THE_WIZARD_ANSWERS);
     }
 
-    /// The fixture that puts a game part-way through a download, and the game
-    /// names it must not eat.
+    /// The fixture that puts a game part-way through a download, or in one of
+    /// the states that are not about a bar, and the game names it must not eat.
     ///
     /// Colons are common in game titles and the fields are optional, so every
     /// field is peeled from the right and only where the one under it is there
@@ -55929,14 +55973,40 @@ mod input_tests {
     /// percentage and the game loses half its name.
     #[test]
     fn a_made_up_library_can_say_a_game_is_coming_down() {
+        use lxb_steam::library::Standing;
         let game = |raw: &str| parse_debug_game(raw).expect(raw);
         assert_eq!(game("A Game"), ("A Game".to_string(), false, None));
         assert_eq!(game("A Game:1"), ("A Game".to_string(), true, None));
-        assert_eq!(game("A Game:0:40"), ("A Game".to_string(), false, Some(40)));
-        assert_eq!(game("A Game:1:0"), ("A Game".to_string(), true, Some(0)));
+        assert_eq!(
+            game("A Game:0:40"),
+            ("A Game".to_string(), false, Some(steam::Invented::Share(40)))
+        );
+        assert_eq!(
+            game("A Game:1:0"),
+            ("A Game".to_string(), true, Some(steam::Invented::Share(0)))
+        );
         assert_eq!(
             game("A Game:1:100"),
-            ("A Game".to_string(), true, Some(100))
+            ("A Game".to_string(), true, Some(steam::Invented::Share(100)))
+        );
+
+        // A word in the last field names a standing, for the states a bar
+        // cannot say — and for the cards in the corner they put up.
+        assert_eq!(
+            game("Waiting:0:queued"),
+            (
+                "Waiting".to_string(),
+                false,
+                Some(steam::Invented::Doing(Standing::Queued))
+            )
+        );
+        assert_eq!(
+            game("Checked:1:checking"),
+            (
+                "Checked".to_string(),
+                true,
+                Some(steam::Invented::Doing(Standing::Validating))
+            )
         );
 
         // Names that end in something that looks like a field. Neither has a
@@ -55954,10 +56024,15 @@ mod input_tests {
             ("Zero Escape: 999".to_string(), true, None)
         );
         // Out of range, so the whole of it is the name again rather than a
-        // fixture quietly saying something else.
+        // fixture quietly saying something else — and a word that names no
+        // standing goes the same way.
         assert_eq!(
             game("A Game:1:400"),
             ("A Game:1:400".to_string(), false, None)
+        );
+        assert_eq!(
+            game("A Game:1:sideways"),
+            ("A Game:1:sideways".to_string(), false, None)
         );
 
         assert!(parse_debug_game("").is_err());
@@ -58622,6 +58697,31 @@ mod finished_download_tests {
             a_finished_download(Some(945360), Some(504230), true, None),
             (Some(945360), Some(945360))
         );
+    }
+
+    /// A download has arrived when the game is `Ready`, and not before — which
+    /// is deliberately narrower than the library's `playable`.
+    ///
+    /// The state that made it narrower is the paused update: a copy that would
+    /// play right now with work still outstanding over it, whose card leaves
+    /// the moment Steam stops moving bytes and which the corner used to
+    /// announce as a download that had finished.
+    #[test]
+    fn a_paused_update_is_not_a_finished_download() {
+        assert!(a_download_arrived(Standing::Ready));
+        for standing in [
+            Standing::UpdatePaused,
+            Standing::Paused,
+            Standing::Broken,
+            Standing::NotInstalled,
+            Standing::Uninstalling,
+            Standing::Queued,
+            Standing::Downloading,
+            Standing::Updating,
+            Standing::Validating,
+        ] {
+            assert!(!a_download_arrived(standing), "{standing:?} has not arrived");
+        }
     }
 
     /// Two things can notice one finish — the job this session started, and the

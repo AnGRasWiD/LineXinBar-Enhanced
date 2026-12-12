@@ -1200,14 +1200,39 @@ impl Standing {
 
     /// Whether bytes are arriving for it *now*.
     ///
-    /// Narrower than [`Self::moving`] and deliberately so, because what this
-    /// answers is "is there a download to put on the screen": a game waiting
-    /// its turn behind another has nothing arriving and nothing to count, one
-    /// being checked over is not downloading, and one being removed is the
-    /// opposite. Steam runs one download at a time, so at most one game in a
-    /// library answers yes.
+    /// Narrower than [`Self::on_the_download_list`] and deliberately so: a
+    /// game waiting its turn behind another has nothing arriving and nothing
+    /// to count, one being checked over is not downloading, and one being
+    /// removed is the opposite. Steam runs one download at a time, so at most
+    /// one game in a library answers yes — what this answers is whether there
+    /// is a bar to move, not whether there is a job to show.
     pub fn arriving(self) -> bool {
         matches!(self, Standing::Downloading | Standing::Updating)
+    }
+
+    /// Whether this title's own content is in Steam's hands: waiting its turn
+    /// behind another download, arriving, or being checked over.
+    ///
+    /// The whole of a download rather than the instant bytes are moving, which
+    /// is [`Self::arriving`]'s narrower question, and the difference is what
+    /// the corner's card is under. **Steam spends minutes of every install
+    /// verifying, staging and committing with nothing arriving**, read off this
+    /// machine's own client log on 2026-12-12: one update went
+    /// `Downloading,Staging`, then `Verifying Staged`, then `Committing`, and a
+    /// card keyed on the bytes alone went out and came back at every one of
+    /// those — reported as a card that flickers. `Queued` is here from the
+    /// other end: a title waiting behind another is still part of the queue,
+    /// and leaving it off meant a session that came up while several games were
+    /// queued showed one card and said nothing about the rest.
+    ///
+    /// A pause is not here, and neither is a removal: the first is waiting for
+    /// somebody rather than for Steam, and the second is the opposite of an
+    /// arrival.
+    pub fn on_the_download_list(self) -> bool {
+        matches!(
+            self,
+            Standing::Queued | Standing::Downloading | Standing::Updating | Standing::Validating
+        )
     }
 
     /// Whether there is a download here to stop — one running, or one stopped
@@ -2447,6 +2472,48 @@ mod tests {
         // stopped, and it is the one case the first two states above are not.
         assert_eq!(standing_from(REQUIRED, 4_000_000), Standing::Paused);
         assert_eq!(standing_from(0, 4_000_000), Standing::Paused);
+    }
+
+    /// The list a card is drawn from, and the two ends of one download it must
+    /// not let go of: the queue a game waits in, and the check that happens
+    /// over it before what arrived is committed.
+    ///
+    /// Both are minutes of an ordinary install with nothing arriving — read off
+    /// a real client log on 2026-12-12 — and both used to take the card away
+    /// and give it back, which is the flicker this rule exists to stop.
+    #[test]
+    fn the_download_list_keeps_the_whole_of_a_download() {
+        for standing in [
+            Standing::Queued,
+            Standing::Downloading,
+            Standing::Updating,
+            Standing::Validating,
+        ] {
+            assert!(
+                standing.on_the_download_list(),
+                "{standing:?} is part of a download"
+            );
+        }
+        for standing in [
+            Standing::NotInstalled,
+            Standing::Paused,
+            Standing::UpdatePaused,
+            Standing::Broken,
+            Standing::Uninstalling,
+            Standing::Ready,
+        ] {
+            assert!(
+                !standing.on_the_download_list(),
+                "{standing:?} is not a download on this machine"
+            );
+        }
+
+        // And the narrower question is still the narrower question: nothing is
+        // let go of by asking whether bytes are moving.
+        for standing in [Standing::Queued, Standing::Validating] {
+            assert!(!standing.arriving(), "{standing:?} is not moving bytes");
+            assert!(standing.on_the_download_list());
+        }
     }
 
     /// The one number the bar is drawn from, and the three ways a manifest can

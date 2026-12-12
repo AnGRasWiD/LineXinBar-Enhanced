@@ -835,6 +835,12 @@ impl Fetching {
 /// says what is being *installed*.
 pub(crate) const DOWNLOADING: &str = "Downloading";
 
+/// And over a game Steam has taken on but has not begun to fetch: it is in the
+/// queue behind another download. Nothing is arriving for it, and the card says
+/// so rather than borrowing the word for the one in front — which is the whole
+/// reason the queue used to be left off the corner.
+pub(crate) const WAITING: &str = "Waiting to download";
+
 /// And what it says over a game Steam is reading back off the disk rather than
 /// fetching. A check on a large game is twenty minutes, and calling that a
 /// download is the mistake the row already refuses to make — see
@@ -890,6 +896,8 @@ fn unix_now() -> u64 {
 fn verb_for(standing: lxb_steam::library::Standing) -> &'static str {
     match standing {
         lxb_steam::library::Standing::Updating => UPDATING,
+        lxb_steam::library::Standing::Validating => CHECKING,
+        lxb_steam::library::Standing::Queued => WAITING,
         _ => DOWNLOADING,
     }
 }
@@ -1065,6 +1073,22 @@ impl Coming {
             (false, false) => format!("{verb} {}", self.name),
         }
     }
+}
+
+/// What an invented game from `--debug-steam-library` is doing: a percentage
+/// through a first download, or one of the standings by name.
+///
+/// A standing is what a fixture is for here, on the same terms the library
+/// fixture is: a card is drawn from states that cannot be produced on demand
+/// from a real client without waiting for one, and the interesting ones — a
+/// queue, a check, a pause — are minutes long when they happen at all. See
+/// [`Steam::invent`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Invented {
+    /// Part way through a first download, in per cent.
+    Share(u8),
+    /// One of the standings, set as [`lxb_steam::library::Game::doing`] would.
+    Doing(lxb_steam::library::Standing),
 }
 
 /// What the sign-in panel is asking for.
@@ -1634,7 +1658,10 @@ impl Steam {
     /// and a network. Nothing is asked of Steam, nothing is signed in, and
     /// none of these rows can be started: the account name says as much on the
     /// row it appears on.
-    pub fn invent(&mut self, games: &[(String, bool, Option<u8>)]) {
+    ///
+    /// A row may be given a state rather than a percentage — see [`Invented`]
+    /// — for the rows and cards that are about a standing rather than a bar.
+    pub fn invent(&mut self, games: &[(String, bool, Option<Invented>)]) {
         tracing::warn!(
             games = games.len(),
             "--debug-steam-library: these rows are invented and nothing in them will start"
@@ -1653,10 +1680,11 @@ impl Steam {
             games
                 .iter()
                 .enumerate()
-                .map(|(at, (name, installed, share))| {
+                .map(|(at, (name, installed, what))| {
                     let game = lxb_steam::Game::invented(at as u32 + 1, name.clone(), *installed);
-                    match share {
-                        Some(share) => game.coming_down(*share),
+                    match what {
+                        Some(Invented::Share(share)) => game.coming_down(*share),
+                        Some(Invented::Doing(standing)) => game.doing(*standing),
                         None => game,
                     }
                 })
@@ -4835,6 +4863,15 @@ impl Steam {
     /// 70% — and a corner fed only the first left somebody watching two
     /// installs with one card.
     ///
+    /// **And the whole of each job rather than the moments bytes are moving.**
+    /// A title waiting its turn behind another and one being checked over
+    /// before what arrived is committed are both this same download — minutes
+    /// of an ordinary install, read off Valve's own log — and a card that went
+    /// out and came back for each of them was reported as one that flickers.
+    /// See [`lxb_steam::library::Standing::on_the_download_list`], which is the
+    /// rule, and [`Steam::waiting_for_steam`], which is what still keeps a
+    /// manifest nothing is acting on off the corner.
+    ///
     /// Both halves of the library are asked, in the order [`Self::row`] asks
     /// them: a job this session started first, because it has the client's own
     /// account of how far it has got and answers before the manifest exists at
@@ -4857,29 +4894,44 @@ impl Steam {
             })
             .collect();
         let mut on_a_card: BTreeSet<u32> = cards.iter().filter_map(Coming::steam_app_id).collect();
+        let mut from_the_disk: Vec<(u8, Coming)> = Vec::new();
         for game in &self.games {
-            // Being done, and not merely written down as begun. A card is there
-            // to say a download is happening on this machine; one drawn over a
-            // manifest no client is acting on would be a frozen bar in the
-            // corner for the whole of a session. See [`Steam::waiting_for_steam`].
-            if !game.standing.arriving()
+            // In Steam's hands, and a client there to be doing it. A card drawn
+            // over a manifest no client is acting on would be a frozen bar in
+            // the corner for the whole of a session.
+            if !game.standing.on_the_download_list()
                 || self.waiting_for_steam(game)
                 || self.removing.contains(&game.app_id)
                 || !on_a_card.insert(game.app_id)
             {
                 continue;
             }
-            cards.push(Coming {
-                whose: Whose::Steam(game.app_id),
-                name: game.name.clone(),
-                verb: verb_for(game.standing),
-                share: game.fraction(),
-                // Only a download this session is watching has a clock on it —
-                // the same rule the row is under.
-                stuck: false,
-                a_download: true,
-            });
+            // What is arriving leads what is waiting, whatever order the
+            // library files them in: the corner draws the first card at its
+            // foot, and that should be the one that is happening. Within a rank
+            // the library's own order stands — `sort_by_key` is stable — so no
+            // card moves as its percentage changes.
+            let rank = match game.standing {
+                standing if standing.arriving() => 0,
+                lxb_steam::library::Standing::Validating => 1,
+                _ => 2,
+            };
+            from_the_disk.push((
+                rank,
+                Coming {
+                    whose: Whose::Steam(game.app_id),
+                    name: game.name.clone(),
+                    verb: verb_for(game.standing),
+                    share: game.fraction(),
+                    // Only a download this session is watching has a clock on
+                    // it — the same rule the row is under.
+                    stuck: false,
+                    a_download: true,
+                },
+            ));
         }
+        from_the_disk.sort_by_key(|(rank, _)| *rank);
+        cards.extend(from_the_disk.into_iter().map(|(_, coming)| coming));
         cards
     }
 
@@ -8709,41 +8761,67 @@ mod tests {
         assert_eq!(the_card(&steam), None, "a removal is not an arrival");
     }
 
-    /// A download waiting its turn, being checked over, or paused has nothing
-    /// arriving and so has no card. The one that *is* downloading has it.
+    /// The whole of one download is a card, and each part of it says so in its
+    /// own word: waiting its turn, arriving, being checked over, being written
+    /// over a copy that is already here.
     ///
-    /// The narrow rule matters because the card would otherwise say
-    /// "Downloading" over a game Steam has queued behind another — which is a
-    /// card about the wrong game, since the one actually coming down is the
-    /// other one.
+    /// The narrow rule this replaces — only what is arriving gets a card — was
+    /// the flicker: Steam spends minutes of every install verifying, staging
+    /// and committing with nothing arriving, and the card went out and came
+    /// back at each. What still gets none is a pause, which is waiting for
+    /// somebody rather than for Steam; a copy that needs repairing; a removal,
+    /// which is the opposite of an arrival; and a game that is simply here.
     #[test]
-    fn only_a_download_that_is_actually_arriving_gets_a_card() {
+    fn the_whole_of_a_download_gets_a_card_and_a_pause_does_not() {
         use lxb_steam::library::Standing;
-        let mut steam = Steam::settled();
+        for (standing, said) in [
+            (Standing::Queued, "Waiting to download Celeste"),
+            (Standing::Downloading, "Downloading Celeste"),
+            (Standing::Updating, "Updating Celeste"),
+            (Standing::Validating, "Checking Celeste"),
+        ] {
+            let mut steam = Steam::settled();
+            steam.games =
+                vec![Game::invented(504230, "Celeste".to_string(), false).doing(standing)];
+            assert_eq!(
+                the_card(&steam).map(|coming| coming.said()),
+                Some(said.to_string()),
+                "{standing:?} is part of the download"
+            );
+        }
         for standing in [
-            Standing::Queued,
-            Standing::Validating,
             Standing::Paused,
             Standing::UpdatePaused,
             Standing::Broken,
             Standing::Ready,
+            Standing::Uninstalling,
         ] {
+            let mut steam = Steam::settled();
             steam.games =
                 vec![Game::invented(504230, "Celeste".to_string(), false).doing(standing)];
             assert_eq!(
                 the_card(&steam),
                 None,
-                "{standing:?} is not something arriving"
+                "{standing:?} is not a download on this machine"
             );
         }
+
+        // And with a queue of them the one arriving leads the corner, whatever
+        // order the library files them in: it is the card drawn at the foot.
+        let mut steam = Steam::settled();
         steam.games = vec![
             Game::invented(504230, "Celeste".to_string(), false).doing(Standing::Queued),
             Game::invented(945360, "Among Us".to_string(), false).coming_down(60),
         ];
+        let cards = steam.games_in_flight();
+        assert_eq!(cards.len(), 2, "both are on the corner");
         assert_eq!(
-            the_card(&steam).and_then(|coming| coming.steam_app_id()),
-            Some(945360)
+            cards[0].steam_app_id(),
+            Some(945360),
+            "the arriving one leads"
         );
+        assert_eq!(cards[0].said(), "Downloading Among Us");
+        assert_eq!(cards[1].said(), "Waiting to download Celeste");
     }
 
     /// A download that says it is running while nothing arrives keeps its
