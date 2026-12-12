@@ -470,6 +470,10 @@ pub enum EpicValue {
     /// What Heroic runs games with by default — its own `wineVersion`, by the
     /// name it lists the tool under. Written by the helper.
     Tool(&'static str),
+    /// Whether Heroic's stores are shown as three rows — Epic Games, GOG,
+    /// Amazon Games — or as one row named Heroic, whose column holds every
+    /// store's games. The user's own decision on the fork's #40.
+    StoresTogether(bool),
 }
 
 /// One thing that can be changed about Steam.
@@ -1912,6 +1916,17 @@ static EPIC_AFTER_A_GAME: Mutex<bool> = Mutex::new(false);
 /// The order the Epic Games column is listed in, by the same names as
 /// Steam's. See [`epic_sort`].
 static EPIC_SORT: Mutex<Option<String>> = Mutex::new(None);
+
+/// Whether Heroic's stores are shown as three rows — Epic Games, GOG, Amazon
+/// Games — or as one row named Heroic, whose column holds every store's
+/// games. Three by default: which store a game comes from is the first thing
+/// somebody looking for it knows. See the user's decision on the fork's #40.
+static HEROIC_STORES_TOGETHER: Mutex<bool> = Mutex::new(false);
+
+/// Whether to show Heroic's launchers as one row or three.
+pub fn heroic_stores_together() -> bool {
+    *HEROIC_STORES_TOGETHER.lock().unwrap()
+}
 
 /// The order the Windows Apps column is listed in. Three names of its own
 /// rather than Steam's eight — see [`crate::proton::Sort`].
@@ -9659,6 +9674,7 @@ fn epic() -> Entry {
     if epic_integration() {
         rows.push(epic_at_startup_switch());
         rows.push(epic_after_a_game_switch());
+        rows.push(epic_stores_switch());
         rows.push(epic_install_to());
         rows.push(epic_run_games_with());
         rows.push(epic_cloud_saves());
@@ -9668,6 +9684,35 @@ fn epic() -> Entry {
         crate::i18n::text("epic-how-heroic-works-with-the-shell"),
         crate::heroic::epic_mark(),
         rows,
+    )
+}
+
+/// Whether Heroic's stores stand as three rows or as one — see
+/// [`EpicValue::StoresTogether`], and the user's own decision on the fork's
+/// #40.
+fn epic_stores_switch() -> Entry {
+    let together = heroic_stores_together();
+    folder(
+        crate::i18n::text("epic-stores"),
+        crate::i18n::text(match together {
+            true => "epic-stores-one-row-note",
+            false => "epic-stores-three-rows-note",
+        }),
+        crate::heroic::epic_mark(),
+        vec![
+            value(
+                crate::i18n::text("epic-stores-separate"),
+                Some(crate::i18n::text("epic-stores-separate-note")),
+                !together,
+                Setting::Epic(EpicValue::StoresTogether(false)),
+            ),
+            value(
+                crate::i18n::text("epic-stores-together"),
+                Some(crate::i18n::text("epic-stores-together-note")),
+                together,
+                Setting::Epic(EpicValue::StoresTogether(true)),
+            ),
+        ],
     )
 }
 
@@ -12593,6 +12638,10 @@ fn apply_with(setting: Setting, persist: impl FnOnce(&Stored)) -> bool {
             *EPIC_AFTER_A_GAME.lock().unwrap() = on;
             tracing::info!(on, "Heroic is left running after a game");
         }
+        Setting::Epic(EpicValue::StoresTogether(together)) => {
+            *HEROIC_STORES_TOGETHER.lock().unwrap() = together;
+            tracing::info!(together, "Heroic's stores are shown");
+        }
         // Heroic's to remember, through its helper — see the variant.
         Setting::Epic(EpicValue::Tool(_)) => {}
         // The other three integrations' own switches, on exactly the terms the
@@ -13368,6 +13417,9 @@ fn adopt(stored: Stored) {
     if let Some(on) = stored.epic_at_startup {
         *EPIC_AT_STARTUP.lock().unwrap() = on;
     }
+    if let Some(together) = stored.heroic_stores_together {
+        *HEROIC_STORES_TOGETHER.lock().unwrap() = together;
+    }
     if let Some(on) = stored.epic_after_a_game {
         *EPIC_AFTER_A_GAME.lock().unwrap() = on;
     }
@@ -14114,6 +14166,9 @@ struct Stored {
     epic_integration: Option<bool>,
     epic_at_startup: Option<bool>,
     epic_after_a_game: Option<bool>,
+    /// Whether Heroic's stores are three rows or one. See
+    /// [`heroic_stores_together`].
+    heroic_stores_together: Option<bool>,
     /// Whether this shell drives each of the other three optional packages —
     /// Settings > Games > RetroArch, PlayStation 3 and Windows Apps, each
     /// page's Integration switch. On unless the key says false, including for
@@ -14441,6 +14496,7 @@ fn stored() -> Stored {
         epic_sort: EPIC_SORT.lock().unwrap().clone(),
         windows_sort: WINDOWS_SORT.lock().unwrap().clone(),
         epic_integration: Some(*EPIC_INTEGRATION.lock().unwrap()),
+        heroic_stores_together: Some(*HEROIC_STORES_TOGETHER.lock().unwrap()),
         epic_at_startup: Some(*EPIC_AT_STARTUP.lock().unwrap()),
         epic_after_a_game: Some(*EPIC_AFTER_A_GAME.lock().unwrap()),
         retroarch_integration: Some(*RETROARCH_INTEGRATION.lock().unwrap()),
@@ -15281,12 +15337,19 @@ mod tests {
                 crate::i18n::text("shell-integration"),
                 crate::i18n::text("shell-start-with-the-shell"),
                 crate::i18n::text("epic-leave-heroic-running"),
+                crate::i18n::text("epic-stores"),
                 crate::i18n::text("steam-install-to"),
                 crate::i18n::text("epic-run-games-with"),
                 crate::i18n::text("epic-cloud-saves"),
             ]
         );
-        let Entry::Folder(games) = &page.entries[3] else {
+        // The stores switch, and then the picker: the row numbers below are
+        // one further along than they were before it.
+        let Entry::Folder(stores) = &page.entries[3] else {
+            panic!("the stores switch");
+        };
+        assert_eq!(stores.title, crate::i18n::text("epic-stores"));
+        let Entry::Folder(games) = &page.entries[4] else {
             panic!("the folder row opens a picker");
         };
         assert_eq!(games.comment.as_deref(), Some("/mnt/games/Heroic"));
@@ -15303,13 +15366,13 @@ mod tests {
                 .map(|value| matches!(value, Entry::Choice(choice) if choice.chosen))
                 .collect()
         };
-        assert_eq!(page.entries[4].comment(), Some("Proton-CachyOS-latest"));
+        assert_eq!(page.entries[5].comment(), Some("Proton-CachyOS-latest"));
         assert_eq!(
-            marked(&page.entries[4]),
+            marked(&page.entries[5]),
             [true, false],
             "the default ticked"
         );
-        let Some(Entry::Choice(other)) = page.entries[4].entries().and_then(|rows| rows.get(1))
+        let Some(Entry::Choice(other)) = page.entries[5].entries().and_then(|rows| rows.get(1))
         else {
             panic!("a tool to choose");
         };
@@ -15318,7 +15381,7 @@ mod tests {
             Some(Setting::Epic(EpicValue::Tool("GE-Proton10-1")))
         );
         assert_eq!(
-            marked(&page.entries[5]),
+            marked(&page.entries[6]),
             [false, true],
             "cloud saves as Heroic has them"
         );

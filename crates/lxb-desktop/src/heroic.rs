@@ -66,11 +66,29 @@ pub enum Launcher {
     Gog,
     #[serde(rename = "nile")]
     Amazon,
+    /// **Not a store**: all of Heroic's at once, for the row and the column a
+    /// session asks for when Settings > Games > Epic Games says to show them
+    /// together. The helper never sends it — every game carries the store it
+    /// really belongs to — so nothing but the row and the column is ever
+    /// *about* this one.
+    Heroic,
 }
 
 impl Launcher {
-    /// Every launcher, in the order the rows stand on the bar.
+    /// Every *store*, in the order the rows stand on the bar.
     pub const CHOICES: [Launcher; 3] = [Launcher::Epic, Launcher::Gog, Launcher::Amazon];
+
+    /// Every row the bar can carry: the three stores, and the one row that
+    /// holds them together. The shell rebuilds each of these every time —
+    /// putting up the rows of the stores it holds and taking down the rest —
+    /// which is why [`Launcher::Heroic`] has to be in it even though the
+    /// helper never sends it.
+    pub const ROWS: [Launcher; 4] = [
+        Launcher::Epic,
+        Launcher::Gog,
+        Launcher::Amazon,
+        Launcher::Heroic,
+    ];
 
     /// What the row and the column are called. A name rather than a sentence,
     /// so it is not translated — the same as Steam's and RetroArch's.
@@ -79,6 +97,7 @@ impl Launcher {
             Launcher::Epic => "Epic Games",
             Launcher::Gog => "GOG",
             Launcher::Amazon => "Amazon Games",
+            Launcher::Heroic => "Heroic",
         }
     }
 
@@ -94,6 +113,10 @@ impl Launcher {
             Launcher::Epic => "lxb:epic",
             Launcher::Gog => "lxb:gog",
             Launcher::Amazon => "lxb:amazon",
+            // No drawing of its own, and deliberately: it is not a store, and
+            // a mark would say it was one. The shell's own games mark is what
+            // it falls back to.
+            Launcher::Heroic => "lxb:heroic",
         }
     }
 
@@ -103,6 +126,10 @@ impl Launcher {
             Launcher::Epic => "legendary",
             Launcher::Gog => "gog",
             Launcher::Amazon => "nile",
+            // Never asked: every game carries the store it belongs to, and
+            // this is only ever a row or a column. Epic's is answered so that
+            // a mistake would be one Heroic can still make sense of.
+            Launcher::Heroic => "legendary",
         }
     }
 
@@ -110,7 +137,7 @@ impl Launcher {
     /// only reads — rather than legendary's own metadata directory, which the
     /// helper also refreshes.
     pub fn from_heroics_cache(self) -> bool {
-        !matches!(self, Launcher::Epic)
+        matches!(self, Launcher::Gog | Launcher::Amazon)
     }
 }
 
@@ -2466,6 +2493,10 @@ impl Heroic {
             Found::Here { proton: false, .. } => Press::SetUp,
             Found::Here { .. } if !self.signed_in(launcher) => match launcher {
                 Launcher::Epic => Press::SignIn,
+                // The row that is all of them: nobody at all is signed in,
+                // and Epic's sign-in is the one this shell has — the other
+                // two are Heroic's own page, reached from their own rows.
+                Launcher::Heroic => Press::SignIn,
                 _ => Press::SignInInHeroic,
             },
             Found::Here { .. } => Press::Enter,
@@ -2493,7 +2524,7 @@ impl Heroic {
         // The states of Heroic *itself* are said once, on Epic's row: the
         // other two are stores inside it, and three rows saying "press to
         // download and set up" would be three names for one press.
-        if launcher != Launcher::Epic {
+        if !matches!(launcher, Launcher::Epic | Launcher::Heroic) {
             return match &inner.found {
                 // A store's own line: who is signed in, or that nobody is.
                 // Heroic keeps no account name for either of these where the
@@ -2592,6 +2623,13 @@ impl Heroic {
             return Vec::new();
         };
         match &inner.found {
+            // Settings > Games > Epic Games says whether they are three rows
+            // or one — see [`crate::settings::heroic_stores_together`]. One
+            // row is Heroic's own name, and its column holds every store's
+            // games.
+            Found::Here { .. } if crate::settings::heroic_stores_together() => {
+                vec![Launcher::Heroic]
+            }
             Found::Here { .. } => Launcher::CHOICES.to_vec(),
             _ => vec![Launcher::Epic],
         }
@@ -2608,6 +2646,12 @@ impl Heroic {
         };
         match launcher {
             Launcher::Epic => inner.account.is_some(),
+            Launcher::Heroic => {
+                inner.account.is_some()
+                    || Launcher::CHOICES
+                        .into_iter()
+                        .any(|store| self.signed_in(store))
+            }
             other => inner.stores.contains(&other),
         }
     }
@@ -2660,7 +2704,7 @@ impl Heroic {
         let mut library: Vec<&Game> = inner
             .games
             .iter()
-            .filter(|game| game.runner == launcher)
+            .filter(|game| launcher == Launcher::Heroic || game.runner == launcher)
             .collect();
         if library.is_empty() {
             return Vec::new();
@@ -4352,6 +4396,42 @@ esac
         // own page is where its sign-in lives.
         assert_eq!(heroic.press(Launcher::Gog), Press::Enter);
         assert_eq!(heroic.press(Launcher::Amazon), Press::SignInInHeroic);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// And the same stores under one row, for the setting from #40: one row
+    /// named Heroic, whose column holds every store's games.
+    #[test]
+    fn the_one_row_holds_every_stores_games() {
+        let dir = scratch("together");
+        let helper = fake_helper(&dir);
+        let mut heroic = signed_in(
+            helper,
+            vec![
+                game("epic-one", true, None),
+                gog_game("1207658924", "The Witcher 3", true),
+            ],
+        );
+        if let Some(inner) = heroic.inner.as_mut() {
+            inner.stores = vec![Launcher::Gog];
+        }
+        assert_eq!(Launcher::Heroic.title(), "Heroic");
+        assert!(heroic.signed_in(Launcher::Heroic), "one store signed in is enough");
+        assert_eq!(heroic.press(Launcher::Heroic), Press::Enter);
+
+        let names: Vec<String> = heroic
+            .rows(Launcher::Heroic)
+            .into_iter()
+            .filter_map(|entry| match entry {
+                Entry::EpicGame(game) => Some(game.name),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            names,
+            vec!["The epic-one", "The Witcher 3"],
+            "every store's games, in the one column"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

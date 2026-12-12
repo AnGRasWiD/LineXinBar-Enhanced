@@ -2509,6 +2509,10 @@ fn launcher_column_id(
         crate::heroic::Launcher::Epic => "epic",
         crate::heroic::Launcher::Gog => "gog",
         crate::heroic::Launcher::Amazon => "amazon",
+        // The one column all of them hang in, for a session that asked for
+        // them together. Its own id, so that switching the setting back and
+        // forth leaves no half-rebuilt column behind.
+        crate::heroic::Launcher::Heroic => "heroic",
     };
     (id, launcher.title(), crate::heroic::mark(launcher))
 }

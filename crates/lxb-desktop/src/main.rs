@@ -27780,7 +27780,7 @@ impl Shell {
     /// moves to the top half of the column, and so does the cursor watching it.
     fn rebuild_heroic(&mut self) {
         let here = self.heroic.stores();
-        for launcher in heroic::Launcher::CHOICES {
+        for launcher in heroic::Launcher::ROWS {
             let holds_it = here.contains(&launcher);
             // A store Heroic does not hold has no row and no column: its row
             // comes off the bar the same way a window's does, and its column
@@ -41326,6 +41326,9 @@ impl Shell {
             settings::EpicValue::AtStartup(false) => {}
             // What the next game is started with, which is on its row.
             settings::EpicValue::AfterAGame(_) => self.rebuild_heroic(),
+            // The bar is built again on the spot: which rows Heroic has is
+            // the whole of what this switch changes.
+            settings::EpicValue::StoresTogether(_) => self.rebuild_heroic(),
             settings::EpicValue::Tool(name) => self.heroic.use_tool(None, Some(name)),
         }
         self.rebuild_settings();
