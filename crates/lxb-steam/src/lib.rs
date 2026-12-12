@@ -79,6 +79,7 @@ pub mod backend;
 pub mod catalogue;
 pub mod chat;
 pub mod client;
+pub mod collections;
 pub mod friends;
 pub mod library;
 pub mod process;
