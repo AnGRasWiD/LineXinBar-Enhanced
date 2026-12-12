@@ -11908,20 +11908,30 @@ const BOARD_PADDING: f32 = 20.0;
 /// How far the board floats clear of the display's bottom edge.
 const BOARD_MARGIN: f32 = 34.0;
 
-/// The scale the board is drawn at.
+/// The scale the board's *frame* is drawn at: the guide's, unless the grid
+/// would not fit across the display.
 ///
-/// The guide's, unless the grid would not fit across the display — a narrow or
-/// rotated screen shrinks the whole board rather than letting it run off both
-/// sides, because a keyboard missing its outer columns is missing letters.
+/// The fit is what shrinks it: a narrow or rotated screen takes the whole board
+/// down rather than letting it run off both sides, because a keyboard missing
+/// its outer columns is missing letters. The keys on top of it have a scale of
+/// their own — see [`keys_scale`] — so the keypad's keys are twice the
+/// alphabet board's while its gaps, its padding and the margin it floats on
+/// stay the size furniture is on both.
 fn board_scale(shape: keyboard::Shape, width: f32, height: f32) -> f32 {
     let scale = guide_scale(height);
-    let natural =
-        (KEY_UNIT * shape.columns() + (BOARD_PADDING + BOARD_MARGIN) * 2.0) * scale;
+    let natural = (KEY_UNIT * keys_scale(shape, scale) * shape.columns()
+        + (BOARD_PADDING + BOARD_MARGIN) * 2.0 * scale)
+        .max(KEY_UNIT * keys_scale(shape, scale) * shape.columns());
     if width > 0.0 && natural > width {
         scale * (width / natural)
     } else {
         scale
     }
+}
+
+/// How big one of this board's keys is, as a multiple of the reference unit.
+fn keys_scale(shape: keyboard::Shape, scale: f32) -> f32 {
+    scale * shape.key_scale()
 }
 
 /// How far down the keys a row starts, and how tall it is, at the reference
@@ -11930,16 +11940,17 @@ fn board_scale(shape: keyboard::Shape, width: f32, height: f32) -> f32 {
 /// Not `row * (KEY_HEIGHT + KEY_GAP)`: the function row is a half-height strip
 /// (see [`keyboard::Shape::row_scale`]), so everything below it sits higher
 /// than a uniform grid would put it.
-fn row_band(shape: keyboard::Shape, row: usize) -> (f32, f32) {
+fn row_band(shape: keyboard::Shape, row: usize, scale: f32) -> (f32, f32) {
+    let key = keys_scale(shape, scale);
     let top = (0..row)
-        .map(|above| shape.row_scale(above) * KEY_HEIGHT + KEY_GAP)
+        .map(|above| shape.row_scale(above) * KEY_HEIGHT * key + KEY_GAP * scale)
         .sum();
-    (top, shape.row_scale(row) * KEY_HEIGHT)
+    (top, shape.row_scale(row) * KEY_HEIGHT * key)
 }
 
-/// How tall all the keys together are.
-fn keys_height(shape: keyboard::Shape) -> f32 {
-    let (top, height) = row_band(shape, shape.rows() - 1);
+/// How tall all the keys together are, at `scale`.
+fn keys_height(shape: keyboard::Shape, scale: f32) -> f32 {
+    let (top, height) = row_band(shape, shape.rows() - 1, scale);
     top + height
 }
 
@@ -11950,8 +11961,8 @@ fn keys_height(shape: keyboard::Shape) -> f32 {
 /// [`keyboard_panel_rect_at`].
 pub fn keyboard_panel_rect(shape: keyboard::Shape, width: f32, height: f32) -> [f32; 4] {
     let scale = board_scale(shape, width, height);
-    let w = (KEY_UNIT * shape.columns() + BOARD_PADDING * 2.0) * scale;
-    let h = (keys_height(shape) + BOARD_PADDING * 2.0) * scale;
+    let w = KEY_UNIT * keys_scale(shape, scale) * shape.columns() + BOARD_PADDING * 2.0 * scale;
+    let h = keys_height(shape, scale) + BOARD_PADDING * 2.0 * scale;
     [(width - w) * 0.5, height - BOARD_MARGIN * scale - h, w, h]
 }
 
@@ -11993,7 +12004,7 @@ pub fn keyboard_key_rect(
 ) -> [f32; 4] {
     let scale = board_scale(shape, width, height);
     let [panel_x, panel_y, _, _] = keyboard_panel_rect(shape, width, height);
-    let unit = KEY_UNIT * scale;
+    let unit = KEY_UNIT * keys_scale(shape, scale);
     let gap = KEY_GAP * scale;
     let padding = BOARD_PADDING * scale;
     let (start, span) = shape
@@ -12001,12 +12012,12 @@ pub fn keyboard_key_rect(
         .get(column)
         .copied()
         .unwrap_or((0.0, 1.0));
-    let (top, tall) = row_band(shape, row);
+    let (top, tall) = row_band(shape, row, scale);
     [
         panel_x + padding + start * unit + gap * 0.5,
-        panel_y + padding + top * scale,
+        panel_y + padding + top,
         span * unit - gap,
-        tall * scale,
+        tall,
     ]
 }
 
@@ -12058,7 +12069,7 @@ pub fn keyboard_key_frame(
     let [x, y, w, h] = keyboard_key_rect(shape, row, column, width, height);
     (
         [x, y + keyboard_lift(shape, width, height, arrived), w, h],
-        KEY_RADIUS * scale,
+        KEY_RADIUS * keys_scale(shape, scale),
     )
 }
 
@@ -12090,6 +12101,10 @@ pub fn build_keyboard(view: KeyboardView, width: f32, height: f32) -> Scene {
     let mut texts = Vec::new();
     let theme = theme();
     let scale = board_scale(view.board.shape, width, height);
+    // The keys' own scale, which is the board's twice over on the keypad: the
+    // slab and its padding are the same furniture on both boards, and the
+    // keys, their radii and their caps are not.
+    let keys = keys_scale(view.board.shape, scale);
     let pulse = 0.5 + 0.5 * (view.time * std::f32::consts::TAU / PULSE_PERIOD).sin();
 
     // It rises from under the display's edge rather than fading in, and leaves
@@ -12167,7 +12182,7 @@ pub fn build_keyboard(view: KeyboardView, width: f32, height: f32) -> Scene {
                 h,
                 slot: SOLID_SLOT,
                 color: key_fill(&theme, key, latch, focused, pulse),
-                radius: KEY_RADIUS * scale,
+                radius: KEY_RADIUS * keys,
                 corner: SQUIRCLE_CORNER,
                 thickness: DEPTH_CONTROL * scale,
                 behind: view.behind,
@@ -12195,9 +12210,9 @@ pub fn build_keyboard(view: KeyboardView, width: f32, height: f32) -> Scene {
                     h,
                     slot: SOLID_SLOT,
                     color: theme.accent_soft.a(0.62 + 0.10 * pulse),
-                    radius: KEY_RADIUS * scale,
+                    radius: KEY_RADIUS * keys,
                     corner: SQUIRCLE_CORNER,
-                    border: 2.0 * scale,
+                    border: 2.0 * keys,
                     ..Quad::default()
                 });
             }
@@ -12214,9 +12229,9 @@ pub fn build_keyboard(view: KeyboardView, width: f32, height: f32) -> Scene {
                     h,
                     slot: SOLID_SLOT,
                     color: theme.accent_soft.a(if focused { 0.55 } else { 0.34 }),
-                    radius: KEY_RADIUS * scale,
+                    radius: KEY_RADIUS * keys,
                     corner: SQUIRCLE_CORNER,
-                    border: 1.5 * scale,
+                    border: 1.5 * keys,
                     ..Quad::default()
                 });
             }
@@ -12252,11 +12267,11 @@ pub fn build_keyboard(view: KeyboardView, width: f32, height: f32) -> Scene {
             // set like the letters they are.
             let label = key.cap(level);
             let size = if shape.row_scale(row) < 1.0 {
-                KEY_CAP_FUNCTION * scale
+                KEY_CAP_FUNCTION * keys
             } else if matches!(key, keyboard::Key::Char(..)) {
-                26.0 * scale
+                26.0 * keys
             } else {
-                17.0 * scale
+                17.0 * keys
             };
             texts.push(Text {
                 content: label,
@@ -29559,8 +29574,9 @@ mod tests {
             "the keypad is all caps, with nothing drawn on it"
         );
 
-        // It is compact where the alphabet board is wide: three keys across,
-        // centred like the other one and standing lower for its four rows.
+        // It is a number pad where the alphabet board is a keyboard: narrower
+        // by half, centred the same way, and with keys twice the size of the
+        // letters' — which is what the room three columns leave is for.
         let full = keyboard_panel_rect(keyboard::Shape::Full, 1920.0, 1080.0);
         let digits = keyboard_panel_rect(keyboard::Shape::Digits, 1920.0, 1080.0);
         assert!(
@@ -29573,8 +29589,28 @@ mod tests {
             digits[2],
             full[2]
         );
-        assert!(digits[3] < full[3], "a keypad is shorter than a board");
-        assert!(digits[1] > full[1], "and it sits lower");
+        assert!(
+            digits[1] + digits[3] <= 1080.0 + 0.01,
+            "the keypad runs off the bottom"
+        );
+        let digit = keyboard_key_rect(keyboard::Shape::Digits, 1, 1, 1920.0, 1080.0);
+        let letter = keyboard_key_rect(keyboard::Shape::Full, 3, 1, 1920.0, 1080.0);
+        assert!(
+            (digit[3] - letter[3] * 2.0).abs() < 0.01,
+            "a keypad key is {} tall, not twice the {} a letter gets",
+            digit[3],
+            letter[3]
+        );
+        // A little over twice the width, not exactly: the gap between two
+        // keys is the same furniture on both boards and comes out of each key
+        // once, so a key twice as wide as another is a gap wider than twice
+        // its neighbour's width.
+        assert!(
+            digit[2] >= letter[2] * 2.0 - 0.01,
+            "a keypad key is {} wide, not twice the {} a letter gets",
+            digit[2],
+            letter[2]
+        );
 
         // Pressing the key under the cursor types the digit on it, and moving
         // off it moves what is typed.

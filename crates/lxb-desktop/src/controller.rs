@@ -1606,14 +1606,13 @@ fn select_is_held(gilrs: &Gilrs) -> bool {
 /// own because there is no spare button on a controller — every face button
 /// already means something to whatever is running.
 ///
-/// Select does nothing by itself. It is a modifier, and a modifier that also
-/// did something would make the chord two things at once: pressing it would
-/// open the menu, the menu would close any board that was up, and the face
-/// button after it could then only ever be opening one afresh — so the chord
-/// could show the keyboard but never hide it. The menu has its own button
-/// under every spelling there is — the pad's, `Home`, `Super`, the mouse's
-/// side button, and the compositor's binding behind them — and does not need
-/// another that costs the keyboard its off switch.
+/// Select's own press is the search, and it is still a modifier here: the two
+/// are not at odds, because what the search raises — the field, and the board
+/// over it — is what the chord toggles, so a press that spells both puts the
+/// board away again rather than leaving the chord unable to hide what it
+/// showed. It used to open the menu as well, which *was* at odds: the menu
+/// closes any board that was up, so the face button after it could only ever
+/// be opening one afresh.
 fn chord_action(button: Button, code: u32, layout: Layout, select_held: bool) -> Option<Action> {
     if !select_held {
         return None;
@@ -1974,8 +1973,14 @@ fn action_for_button(button: Button, code: u32, layout: Layout) -> Option<Action
         // where it is Enter and the way out of the board in one press. See
         // [`Action::Submit`].
         Button::Start => return Some(Action::Submit),
-        // Select is missing on purpose: it is the keyboard chord's modifier
-        // and nothing else. See [`chord_action`].
+        // Select — the button branded Back, View, Share or Create, the left of
+        // the two in the middle of the pad. Its own press is the search of the
+        // whole bar, which is the one act on the start screen that has no
+        // button of its own and the one a user looks for when they want to
+        // find something. It is still the keyboard chord's modifier, and the
+        // chord is asked before this — see [`chord_action`] — so a press that
+        // spells Select and the left face button never also opens the field.
+        Button::Select => return Some(Action::Search),
         //
         // So is the guide button — Xbox Guide, the PlayStation button, Steam
         // Deck STEAM — which is answered when it comes back up rather than
@@ -1996,6 +2001,7 @@ fn action_for_button(button: Button, code: u32, layout: Layout) -> Option<Action
     match code {
         evdev::BTN_SOUTH | evdev::BTN_TRIGGER => Some(Action::Launch),
         evdev::BTN_START => Some(Action::Submit),
+        evdev::BTN_SELECT => Some(Action::Search),
         evdev::BTN_EAST | evdev::BTN_THUMB => Some(Action::Back),
         evdev::BTN_TL => Some(Action::PrevScreen),
         evdev::BTN_TR => Some(Action::NextScreen),
@@ -2534,12 +2540,12 @@ mod tests {
             Some(Action::SteamOverlay)
         );
 
-        // Select on its own is still nothing — it is the keyboard chord's
-        // modifier, and a modifier that also did something could not be one.
+        // The overlay is the chord's and only the chord's: Select on its own
+        // is the search. See [`select_searches_on_its_own_and_is_still_the_chords_modifier`].
         assert_eq!(steam_overlay_chord(Button::Select, 0, false), None);
         assert_eq!(
             action_for_button(Button::Select, evdev::BTN_SELECT, Layout::Mapped),
-            None
+            Some(Action::Search)
         );
 
         // And the two chords on the guide button do not overlap: the bumper is
@@ -2590,21 +2596,23 @@ mod tests {
         }
     }
 
-    /// Select is a modifier and nothing else. It used to open the menu as
-    /// well, which was wrong twice over: the menu appeared behind every
-    /// keyboard summoned with the chord, and — because the menu closes the
-    /// board — the face button after it could only ever be opening one afresh,
-    /// so the chord could show the keyboard but never hide it.
+    /// Select searches on its own and is still the keyboard chord's modifier.
+    ///
+    /// The two are not at odds: what the search raises — the field and the
+    /// board over it — is what the chord toggles, so a press that spells both
+    /// puts the board away rather than leaving the chord unable to hide what
+    /// it showed. It used to open the menu as well, which *was* at odds: the
+    /// menu closes any board that was up.
     #[test]
-    fn select_does_nothing_on_its_own() {
+    fn select_searches_on_its_own_and_is_still_the_chords_modifier() {
         assert_eq!(
             action_for_button(Button::Select, evdev::BTN_SELECT, Layout::Mapped),
-            None
+            Some(Action::Search)
         );
         // Including on a pad the mapping database has never heard of.
         assert_eq!(
             action_for_button(Button::Unknown, evdev::BTN_SELECT, Layout::Guessed),
-            None
+            Some(Action::Search)
         );
 
         // The guide button still opens the menu — on its release now, rather

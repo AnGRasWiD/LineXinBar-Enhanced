@@ -381,6 +381,19 @@ impl Shape {
         }
     }
 
+    /// How much bigger than the alphabet board's keys this board's are drawn.
+    ///
+    /// The keypad has three keys to a row where the alphabet board has
+    /// fifteen, so each of them can be twice the size and still leave the
+    /// display most of its width — which is what a number pad under a thumb
+    /// wants. See `ui::board_scale`, which is where the two sizes meet.
+    pub fn key_scale(self) -> f32 {
+        match self {
+            Shape::Full => 1.0,
+            Shape::Digits => 2.0,
+        }
+    }
+
     /// How tall a row is drawn, as a share of a full keycap.
     ///
     /// The function row is a strip a little over half height, which is what a
