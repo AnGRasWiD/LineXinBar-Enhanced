@@ -780,6 +780,14 @@ const HIDDEN_POLL: Duration = Duration::from_millis(500);
 /// together.
 const HOME_FLIGHT: f32 = lxb_protocol::overview::FLIGHT.as_millis() as f32 / MILLIS_PER_SECOND;
 
+/// How long the outline takes to leave the start screen for a key or an
+/// answer, and to come back.
+///
+/// The guide's own flight, stretched as its entrance is: the journey the user
+/// watches when they open the menu is the one they know, and a frame that
+/// reached a key in half that time read as a different, quicker thing.
+const OUTLINE_FLIGHT: f32 = HOME_FLIGHT * 1.33;
+
 /// How long one game's picture takes to give the display over to the next, in
 /// seconds.
 ///
@@ -1651,8 +1659,7 @@ fn main() -> anyhow::Result<()> {
         applied_overview_selection: None,
         applied_overview_focus: None,
         guide: Guide::default(),
-        outline: menu::Glide::default(),
-        outline_away: false,
+        outline: Outline::default(),
         outline_bar: 0.0,
         switching: false,
         context_menu: menu::Menu::default(),
@@ -4752,15 +4759,8 @@ struct Shell {
     /// And which half of the overview it was last told has the focus.
     applied_overview_focus: Option<lxb_protocol::overview::Focus>,
     guide: Guide,
-    /// The white outline's own flight, for the two things that call it off the
-    /// start screen — a keyboard key, and a panel's answer — and for its way
-    /// back. The start screen's own moves are already carried by the guide's
-    /// highlight and the ball; this is only ever away and back. See the
-    /// outline in `Shell::draw`.
-    outline: menu::Glide,
-    /// Whether the outline was called away on the last frame, so that the
-    /// frame it is called away on is told from the frames it spends there.
-    outline_away: bool,
+    /// The outline's journey off the start screen and back. See [`Outline`].
+    outline: Outline,
     /// How much of the bar's own outline is being drawn: 0 none, 1 fully.
     ///
     /// The bar has no resting place for the outline the guide has — it is the
@@ -7120,7 +7120,7 @@ impl Shell {
         // whatever pace the display is.
         let moving_here = show_menu
             && (self.guide.highlight_is_moving()
-                // The white outline's own flight off the start screen and
+                // The white outline's own journey off the start screen and
                 // back, which nothing else in this list is about.
                 || self.outline.is_moving()
                 || cards_moving
@@ -7796,18 +7796,6 @@ impl Shell {
                 height as f32,
                 ui::ease(panel.from_black_linear),
             );
-            // What has called the white outline off the start screen, if
-            // anything: the key the on-screen keyboard will send, the choice
-            // the power dialog is on, or the answer a centred panel's cursor is
-            // on. Built once and asked by both screens below — the guide's own
-            // outline, and the one the bar wears only while something is over
-            // it — so the two cannot disagree about where the next press lands.
-            //
-            // The keyboard first, because where more than one is up it is the
-            // inner one: a panel raised it for its field, and the key under the
-            // cursor is what a press is about to type. Each is asked on the
-            // terms the drawing asks it, so the outline never flies to a key
-            // that is not on this screen or not there to be looked at.
             let h = height as f32;
             // The outline while something over the start screen has called it
             // away, kept here and laid on the finished scene below: the board
@@ -7815,21 +7803,47 @@ impl Shell {
             // frame pushed where it is worked out would be under the very key
             // it is marking.
             let mut outline_frame: Option<([f32; 4], f32, f32)> = None;
+            // The board on this display, climbing or standing. It is the one
+            // thing that is *wanted* before it is ready: the outline stands on
+            // the start screen while the keyboard climbs out of the display's
+            // edge — it is what the keyboard is rising from under — and goes
+            // to the key only once the board has landed. See `called_away`.
+            let board_here_and_up = board_here && keyboard_visible && self.osk.is_on_screen();
+            // What has called the white outline off the start screen, if
+            // anything: the key the on-screen keyboard will send, the choice
+            // the power dialog is on, or the answer a centred panel's cursor is
+            // on. Built once and asked by both screens below — the guide's own
+            // outline, and the one the bar wears only while something is over
+            // it — so the two cannot disagree about where the next press lands.
+            //
+            // The keyboard first, and while it is up nothing else is asked:
+            // where more than one is raised it is the inner one, and a panel's
+            // button behind a board that has the keys is not what the next
+            // press lands on. Each is asked on the terms the drawing asks it,
+            // so the outline never flies to a key that is not on this screen or
+            // not there to be looked at.
             let called_away = |osk: &keyboard::Osk,
                                dialog: &dialog::Dialog,
                                guide: &Guide|
              -> Option<([f32; 4], f32)> {
-                if board_here && keyboard_visible && osk.is_on_screen() {
+                if board_here_and_up {
+                    // Still climbing: nothing to fly to yet, and nothing behind
+                    // it either — the outline waits out the rise on the start
+                    // screen.
+                    if board_arrived < 1.0 {
+                        return None;
+                    }
                     let (row, column) = osk.board.selected();
-                    Some(ui::keyboard_key_frame(
+                    return Some(ui::keyboard_key_frame(
                         osk.board.shape,
                         row,
                         column,
                         width as f32,
                         h,
                         board_arrived,
-                    ))
-                } else if guide.power_open() {
+                    ));
+                }
+                if guide.power_open() {
                     let at = ui::power_dialog_row_rect(
                         width as f32,
                         h,
@@ -8007,42 +8021,17 @@ impl Shell {
                         (one, other) => one.or(other),
                     };
                     // And then whatever has called it off the start screen.
-                    // It goes there on its own spring — seeded from where it
-                    // stands, so it shrinks from the start screen rather than
-                    // appearing on the key — and comes back the same way once
-                    // whatever called it is gone. See `called_away` above.
+                    // See `called_away` above and [`Shell::outline_flight`],
+                    // which is the journey itself.
                     let away = called_away(&self.osk, &self.dialog, &self.guide);
-                    let drawn = match (shown, away) {
-                        (resting, Some((target, radius))) => {
-                            if !self.outline_away {
-                                self.outline = menu::Glide::default();
-                                self.outline
-                                    .towards(resting.map_or(target, |(at, _)| at), 0.0);
-                                self.outline_away = true;
-                            }
-                            Some((self.outline.towards(target, dt), radius))
-                        }
-                        (Some((resting, radius)), None) => {
-                            if self.outline_away {
-                                let at = self.outline.towards(resting, dt);
-                                if !self.outline.is_moving() {
-                                    self.outline_away = false;
-                                }
-                                Some((at, radius))
-                            } else {
-                                Some((resting, radius))
-                            }
-                        }
-                        (None, None) => None,
-                    };
-                    if let Some((at, radius)) = drawn {
+                    if let Some((at, radius)) = self.outline.flight(shown, away, dt) {
                         let alpha =
                             (ui::guide_arrival(age) * (1.0 - mix) + mix) * sized(panel.home_linear);
-                        // A frame still standing on the start screen is the
-                        // guide's own and goes down with it; one that has left
-                        // for a key or an answer goes on the finished scene
-                        // below, over the panel that key belongs to.
-                        if self.outline_away {
+                        // A frame standing on the start screen is the guide's
+                        // own and goes down with it; one on its way to a key or
+                        // an answer goes on the finished scene below, over the
+                        // panel that key belongs to.
+                        if self.outline.is_off_the_start_screen() {
                             outline_frame = Some((at, radius, alpha));
                         } else {
                             scene.quads.push(ui::selection_frame(at, radius, alpha, h));
@@ -8059,28 +8048,21 @@ impl Shell {
                 // fade with it. See the guide's outline above, which is the
                 // same flight with a start screen that has somewhere to rest.
                 let away = called_away(&self.osk, &self.dialog, &self.guide);
+                // Wanted from the moment the board starts climbing, and not
+                // only once its key is a destination: the frame stands on the
+                // start screen for the rise, which is the screen the keyboard
+                // is coming out from under.
                 self.outline_bar = approach(
                     self.outline_bar,
-                    if away.is_some() { 1.0 } else { 0.0 },
+                    if away.is_some() || board_here_and_up { 1.0 } else { 0.0 },
                     step,
                 );
                 if self.outline_bar > 0.0 {
-                    if !self.outline_away && away.is_some() {
-                        self.outline = menu::Glide::default();
-                        self.outline.towards(bar_rect, 0.0);
-                        self.outline_away = true;
-                    }
-                    if self.outline_away {
-                        let at = match &away {
-                            Some((target, _)) => self.outline.towards(*target, dt),
-                            None => self.outline.towards(bar_rect, dt),
-                        };
-                        if away.is_none() && !self.outline.is_moving() {
-                            self.outline_away = false;
-                        }
-                        let radius = away
-                            .map(|(_, radius)| radius)
-                            .unwrap_or(ui::CARD_RADIUS * h / 1080.0);
+                    // The bar has no frame of its own to rest on: the whole
+                    // display is what a journey leaves from and returns to,
+                    // and the fade is what takes it away once it is back.
+                    let resting = (bar_rect, ui::CARD_RADIUS * h / 1080.0);
+                    if let Some((at, radius)) = self.outline.flight(Some(resting), away, dt) {
                         outline_frame = Some((at, radius, self.outline_bar));
                     }
                 }
@@ -15294,11 +15276,20 @@ impl Shell {
     /// yet, and the next press is the one that will be answered.
     fn keep_bar_search(&mut self) {
         let focused = self.focused_panel;
-        // A board raised to begin a search that nobody typed into: there is
-        // nothing to keep, so the board simply goes.
-        if self.search_offered.take().is_some() && self.osk.close() {
-            self.sync_surface_state();
+        // A search nobody typed into: there is nothing to keep, so it is given
+        // up whole and the board goes with it. The field is up from the moment
+        // the search is offered — see [`Shell::offer_bar_search`] — so what
+        // says whether anything was typed is the phrase rather than the offer.
+        let typed = self
+            .panels
+            .get(focused)
+            .and_then(|panel| panel.cursor.search())
+            .is_some_and(|search| !search.query.is_empty());
+        if !typed {
+            self.cancel_bar_search();
+            return;
         }
+        self.search_offered = None;
         let Some(panel) = self.panels.get_mut(focused) else {
             return;
         };
@@ -15370,6 +15361,12 @@ impl Shell {
         if kept {
             self.type_into_the_kept_search();
         } else {
+            // The field itself, with nothing in it yet, rather than an offer
+            // that only became visible with the first letter: a board raised
+            // for a search that showed no search looked like a board raised
+            // for nothing. An empty phrase is every game the machine holds,
+            // which is what the field is standing over.
+            self.begin_bar_search(String::new());
             self.search_offered = Some(self.focused_panel);
         }
         self.osk.open_here();
@@ -48906,6 +48903,105 @@ fn lerp_rect(from: [f32; 4], to: [f32; 4], t: f32) -> [f32; 4] {
         *slot = from + (to - from) * t;
     }
     out
+}
+
+/// The white outline's journey off the start screen and back.
+///
+/// The start screen's own moves are already carried by the guide's highlight
+/// and the ball; this is only ever away — to the key the keyboard will send,
+/// the power dialog's choice, or a panel's answer — and back again. It is one
+/// value rather than four fields on [`Shell`] because the drawing borrows the
+/// renderer while it works, and a journey that took the whole shell would not
+/// compile inside that borrow.
+#[derive(Debug, Default)]
+struct Outline {
+    /// Where the journey started: the start screen's frame when it was called
+    /// away, the element it stood on when it was called back.
+    from: [f32; 4],
+    /// Where it stands now, which is where a journey that changes direction
+    /// starts from.
+    at: [f32; 4],
+    /// How far along it is, 0 to 1.
+    linear: f32,
+    /// What it is flying to: `None` at rest on the start screen, `Some(true)`
+    /// on its way to a key or an answer, `Some(false)` on its way back.
+    aim: Option<bool>,
+}
+
+impl Outline {
+    /// Whether it is on its way anywhere: called away and not yet there, or on
+    /// its way back and not yet at rest.
+    ///
+    /// What keeps frames coming for it — see `moving_here` in `Shell::draw` —
+    /// and deliberately false once it has arrived: a frame settled on a key is
+    /// carried by the board's own motion, and one settled on the start screen
+    /// by the guide's.
+    fn is_moving(&self) -> bool {
+        self.aim.is_some() && self.linear < 1.0
+    }
+
+    /// Whether it belongs over whatever it is marking rather than down on the
+    /// start screen: away, on its way, or on its way back.
+    fn is_off_the_start_screen(&self) -> bool {
+        self.aim.is_some()
+    }
+
+    /// One frame of the journey, or where the outline stands when it is not on
+    /// one.
+    ///
+    /// `resting` is where it lives when nothing has called it away — the
+    /// guide's own frame around what is chosen, or the bar's whole-display
+    /// rectangle — and `away` is the key or the answer that has. The journey
+    /// runs on the *guide's* flight and curve rather than a spring of its own:
+    /// it is the same journey the outline makes when the menu opens, and one
+    /// that reached a key in half that time read as a different, quicker
+    /// thing.
+    ///
+    /// A journey starts where the outline stands — from the start screen's
+    /// frame when it is called away, from the key it was standing on when it
+    /// is called back — so nothing is ever seen to jump.
+    fn flight(
+        &mut self,
+        resting: Option<([f32; 4], f32)>,
+        away: Option<([f32; 4], f32)>,
+        dt: f32,
+    ) -> Option<([f32; 4], f32)> {
+        let (target, radius) = match (away, resting) {
+            (Some((at, radius)), _) | (None, Some((at, radius))) => (at, radius),
+            (None, None) => {
+                self.aim = None;
+                return None;
+            }
+        };
+        let aim = away.is_some();
+        match self.aim {
+            // At rest, and called to nothing: the start screen's own frame,
+            // wherever it is this frame.
+            None if !aim => return Some((target, radius)),
+            // Called away for the first time, from wherever it stands.
+            None => {
+                self.from = resting.map_or(target, |(at, _)| at);
+                self.linear = 0.0;
+            }
+            // Called back, or called away again on the way back: from where it
+            // stands, which is on the element it was called to.
+            Some(was) if was != aim => {
+                self.from = self.at;
+                self.linear = 0.0;
+            }
+            _ => {}
+        }
+        self.aim = Some(aim);
+        self.linear = (self.linear + dt / OUTLINE_FLIGHT).min(1.0);
+        let at = lerp_rect(self.from, target, sized(self.linear));
+        self.at = at;
+        // Settled back on the start screen: its frame is the guide's own again
+        // and there is no journey left to remember.
+        if !aim && self.linear >= 1.0 {
+            self.aim = None;
+        }
+        Some((at, radius))
+    }
 }
 
 /// One frame of a card's frame and title travelling to their slot, on the

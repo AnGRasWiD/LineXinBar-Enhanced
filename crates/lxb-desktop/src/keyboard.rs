@@ -331,10 +331,15 @@ fn row_scale(row: usize) -> f32 {
     }
 }
 
-/// Where the cursor starts on the alphabet board. The home row's first letter,
-/// not the top-left function key: it is where a word starts, and it is roughly
-/// the middle of the board in both directions.
-const HOME: (usize, usize) = (3, 1);
+/// Where the cursor starts on the alphabet board: the space bar, which is the
+/// widest key on it and the middle of the board from left to right.
+///
+/// A thumb goes there first, and every key worth reaching is a short walk
+/// from it — the home row above it and the letters either side. Not the
+/// top-left function key, which is the one corner nobody types from, and not
+/// the home row's first letter, which is where a word starts rather than
+/// where a hand does.
+const HOME: (usize, usize) = (ROW_COUNT - 1, 2);
 
 /// Which board is up.
 ///
@@ -410,12 +415,13 @@ impl Shape {
         }
     }
 
-    /// Where the cursor starts: the key a thumb goes for first.
+    /// Where the cursor starts: the key a thumb goes for first, which on both
+    /// boards is the one in the middle.
     ///
-    /// The alphabet board's is the home row's first letter, and the keypad's
-    /// is the `5` — the middle of the three rows of digits, so that the four
-    /// numbers of a PIN are one short walk from the cursor rather than a row
-    /// of them.
+    /// The alphabet board's is the space bar — the widest key it has, and the
+    /// middle of it from left to right — and the keypad's is the `5`, the
+    /// middle of the three rows of digits, so that the four numbers of a PIN
+    /// are one short walk from the cursor rather than a row of them.
     pub fn home(self) -> (usize, usize) {
         match self {
             Shape::Full => HOME,
@@ -2038,6 +2044,14 @@ impl Osk {
         if self.open && self.here == here && self.board.shape == shape {
             return false;
         }
+        // A board that was already up and is being asked for as the *other*
+        // board rises again: the keypad comes up out of the display's edge
+        // the way the alphabet board does, rather than appearing in place
+        // where the other one stood. See [`Self::animate`], which is the
+        // rise.
+        if self.open && self.board.shape != shape {
+            self.slide = 0.0;
+        }
         self.open = true;
         self.here = here;
         // Whatever was concluded from the last keystroke is off: somebody has
@@ -2512,6 +2526,9 @@ mod tests {
 
     /// The left-hand Shift key's place: first of the row `z` is on.
     const SHIFT: (usize, usize) = (4, 0);
+    /// `a`, the first letter of the home row — where a *word* starts, which is
+    /// not where the cursor does any more. See [`HOME`].
+    const A: (usize, usize) = (3, 1);
     /// `q`, first letter of the row Tab opens.
     const Q: (usize, usize) = (2, 1);
 
@@ -2766,13 +2783,13 @@ mod tests {
         );
 
         // AltGr and the key ANSI prints A, which on this layout is ą.
-        let mut board = at(HOME.0, HOME.1);
+        let mut board = at(A.0, A.1);
         assert_eq!(board.press(), Press::Type(Stroke::Char('a')));
         let altgr = bottom.iter().position(|key| *key == Key::AltGr).unwrap();
         let mut board = at(ROW_COUNT - 1, altgr);
         assert_eq!(board.press(), Press::Shifted);
         assert_eq!(board.level(), Level::AltGr);
-        board.select(HOME.0, HOME.1);
+        board.select(A.0, A.1);
         assert_eq!(key_at(&board).cap(Level::AltGr), "ą");
         assert_eq!(board.press(), Press::Type(Stroke::Char('ą')));
         // Spent by the key it was armed for, like every other latch.
@@ -2963,8 +2980,8 @@ mod tests {
             ]
         );
 
-        // The cursor opens on `a`, wherever the rows have moved to.
-        assert_eq!(row_keys(HOME.0)[HOME.1], Key::letter('a', 'A'));
+        // The cursor opens on the space bar, wherever the rows have moved to.
+        assert_eq!(row_keys(HOME.0)[HOME.1], Key::Named("Space", Stroke::SPACE));
     }
 
     #[test]
@@ -3094,12 +3111,12 @@ mod tests {
         let _held = alone();
         const CTRL: (usize, usize) = (ROW_COUNT - 1, 0);
 
-        let mut board = at(HOME.0, HOME.1);
+        let mut board = at(A.0, A.1);
         assert_eq!(key_at(&board), Key::letter('a', 'A'));
         assert_eq!(board.submit(), Press::Type(Stroke::ENTER));
         assert_eq!(
             board.selected(),
-            HOME,
+            A,
             "the board is going away; where it stood is where it comes back"
         );
 
@@ -3107,7 +3124,7 @@ mod tests {
         (board.row, board.column) = CTRL;
         board.press();
         assert_eq!(board.modifiers(), MOD_CONTROL);
-        (board.row, board.column) = HOME;
+        (board.row, board.column) = A;
         assert_eq!(board.submit(), Press::Type(Stroke::ENTER));
         assert_eq!(board.modifiers(), 0, "the armed Ctrl outlived its key");
     }
@@ -3140,7 +3157,7 @@ mod tests {
         // Shift a quarter of a column wider than the Caps Lock above it — so
         // stepping by index would put Down from `a` on `x`, one key to the
         // right of where it looks.
-        let mut board = at(HOME.0, HOME.1);
+        let mut board = at(A.0, A.1);
         assert_eq!(key_at(&board), Key::letter('a', 'A'));
         board.move_selection(Move::Down);
         assert_eq!(key_at(&board), Key::letter('z', 'Z'));
