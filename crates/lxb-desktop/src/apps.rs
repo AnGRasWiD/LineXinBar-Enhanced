@@ -184,7 +184,67 @@ pub fn same_application(one: &str, other: &str) -> bool {
     if one.is_empty() || other.is_empty() {
         return false;
     }
-    identity(one).eq_ignore_ascii_case(&identity(other))
+    let (one, other) = (identity(one), identity(other));
+    if one.eq_ignore_ascii_case(&other) {
+        return true;
+    }
+    // And the one case the folding above cannot reach: a browser is spelled by
+    // its vendor in one place and by its binary in another, and neither
+    // spelling contains the other. See [`browser`].
+    browser(&one).is_some_and(|one| Some(one) == browser(&other))
+}
+
+/// The browser a name belongs to, where it is one.
+///
+/// The fold in [`identity`] already handles case, `.exe` and reverse-DNS
+/// names, and between them those are enough for every application whose window
+/// class and whose audio stream agree about anything — which is most of them.
+/// A browser is the case where they agree about nothing: Chrome's window calls
+/// itself `google-chrome` and Chrome's sound calls itself `chrome`, Chromium's
+/// audio is `chromium` behind a window called `chromium-browser`, and Brave is
+/// `brave-browser` to one and `brave` to the other.
+///
+/// That mattered because of what the name is *for*: the shell keeps an
+/// application runnable while it is playing something, and a name it cannot
+/// match is a browser put to sleep in the middle of an album — issue #18,
+/// reported with YouTube Music in Chrome. So the spellings are written down
+/// here, one row per browser, and two names that land on the same row are the
+/// same application.
+///
+/// Deliberately a list of *browsers* rather than a general rule about prefixes
+/// and suffixes: `-stable`, `-bin` and `-browser` are suffixes of all sorts of
+/// unrelated programs, and a rule that took them off anything would fold two
+/// applications into one — which, in the one place this is used, means keeping
+/// the wrong process tree awake.
+fn browser(name: &str) -> Option<&'static str> {
+    let folded: String = name
+        .trim()
+        .to_ascii_lowercase()
+        .chars()
+        .map(|character| match character {
+            ' ' | '_' => '-',
+            other => other,
+        })
+        .collect();
+    const BROWSERS: &[(&str, &[&str])] = &[
+        ("brave", &["brave", "brave-browser", "brave-browser-stable"]),
+        (
+            "chrome",
+            &["chrome", "google-chrome", "google-chrome-stable"],
+        ),
+        ("chromium", &["chromium", "chromium-browser"]),
+        (
+            "edge",
+            &["edge", "msedge", "microsoft-edge", "microsoft-edge-stable"],
+        ),
+        ("firefox", &["firefox", "firefox-esr", "mozilla-firefox"]),
+        ("opera", &["opera", "opera-stable"]),
+        ("vivaldi", &["vivaldi", "vivaldi-bin", "vivaldi-stable"]),
+    ];
+    BROWSERS
+        .iter()
+        .find(|(_, spellings)| spellings.contains(&folded.as_str()))
+        .map(|(browser, _)| *browser)
 }
 
 /// The part of a name that says which application it is.
@@ -5742,6 +5802,43 @@ mod tests {
         // A Unity game's class is its binary, dot and all, and its last
         // component is an architecture rather than a name.
         assert!(!same_application("Haste.x86_64", "Celeste.x86_64"));
+    }
+
+    /// A browser's three names are one application, whatever its vendor calls
+    /// it in each place.
+    ///
+    /// Issue #18: the shell keeps a playing application runnable, and Chrome's
+    /// window called itself `google-chrome` while Chrome's audio called itself
+    /// `chrome` — so a browser playing music was not recognised as playing and
+    /// was put to sleep, music and all.
+    #[test]
+    fn a_browser_is_the_same_application_under_any_of_its_names() {
+        for (window, audio) in [
+            ("google-chrome", "chrome"),
+            ("Google-chrome", "Google Chrome"),
+            ("google-chrome-stable", "chrome"),
+            ("chromium-browser", "chromium"),
+            ("brave-browser", "brave"),
+            ("vivaldi-stable", "vivaldi-bin"),
+            ("microsoft-edge", "msedge"),
+            ("firefox-esr", "Firefox"),
+        ] {
+            assert!(same_application(window, audio), "{window} vs {audio}");
+        }
+
+        // Two browsers are still two applications: folding them would keep the
+        // wrong process tree awake, which is the one thing this is used for.
+        for (one, other) in [
+            ("google-chrome", "chromium"),
+            ("firefox", "chrome"),
+            ("brave-browser", "vivaldi"),
+        ] {
+            assert!(!same_application(one, other), "{one} vs {other}");
+        }
+
+        // And the list is of browsers, not of suffixes: a program that merely
+        // ends in `-bin` is not folded with its own bare name by anything here.
+        assert!(!same_application("kdenlive", "kdenlive-bin"));
     }
 
     #[test]

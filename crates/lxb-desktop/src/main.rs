@@ -52440,6 +52440,30 @@ mod flight_tests {
         );
     }
 
+    /// A browser is recognised under the name it *plays* under, not the one its
+    /// window happens to carry.
+    ///
+    /// Issue #18: Chrome's window calls itself `google-chrome` and Chrome's
+    /// audio calls itself `chrome`, so a video playing in it was not recognised
+    /// as playing and the browser was put to sleep with the music still coming
+    /// out of it.
+    #[test]
+    fn a_browser_playing_is_kept_awake_under_the_name_its_window_carries() {
+        let mut since = HashMap::new();
+        let windows = vec!["google-chrome".to_string(), "steam_app_440".to_string()];
+        let awake = applications_to_keep_awake(
+            &[player(&["chrome", "Google Chrome"])],
+            &windows,
+            &mut since,
+            Instant::now(),
+        );
+        assert_eq!(
+            awake,
+            HashSet::from(["google-chrome".to_string()]),
+            "the browser is kept awake, and the game beside it is not"
+        );
+    }
+
     /// A window that never said what it was cannot be named to the compositor:
     /// that name in the set would stand for every unnamed window there is.
     #[test]
