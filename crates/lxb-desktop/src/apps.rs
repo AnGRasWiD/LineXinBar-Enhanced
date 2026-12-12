@@ -986,6 +986,9 @@ pub struct Partition {
 /// it would be a second opinion going stale between rebuilds.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Emulation {
+    /// Which of Heroic's stores this row is about, where it is one of theirs.
+    /// `None` for an emulator's own row, whose identity is its variant.
+    launcher: Option<crate::heroic::Launcher>,
     /// The line under the name: what is there, or what pressing it would do.
     comment: String,
     /// And that line as a bar, on the two states where it carries a
@@ -1001,6 +1004,7 @@ pub struct Emulation {
 impl Emulation {
     pub fn new(comment: String, arriving: Option<f32>) -> Emulation {
         Emulation {
+            launcher: None,
             comment,
             setup_busy: false,
             // Nothing here has a clock on it: the helper says what it is doing
@@ -1011,6 +1015,17 @@ impl Emulation {
                 stuck: false,
             }),
         }
+    }
+
+    /// Mark this row as one of Heroic's stores — [`Self::launcher`].
+    pub fn of(mut self, launcher: crate::heroic::Launcher) -> Emulation {
+        self.launcher = Some(launcher);
+        self
+    }
+
+    /// Which store it is about, where it is one of Heroic's.
+    pub fn launcher(&self) -> Option<crate::heroic::Launcher> {
+        self.launcher
     }
 }
 
@@ -1023,6 +1038,9 @@ impl Emulation {
 /// Compared but not equatable, like [`Game`]: the bar is a measurement.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EpicGame {
+    /// Which of Heroic's stores runs it, and so which runner its launch
+    /// address names.
+    pub launcher: crate::heroic::Launcher,
     /// Epic's own name for it, which Heroic's launch address takes.
     pub app_name: String,
     pub name: String,
@@ -1813,7 +1831,7 @@ pub fn every_column() -> Vec<Column> {
         .chain(
             [
                 STEAM,
-                epic_column_id(),
+                launcher_column_id(crate::heroic::Launcher::Epic),
                 retroarch_column_id(),
                 (
                     crate::trophies::COLUMN,
@@ -2474,19 +2492,37 @@ fn retroarch_column_id() -> (&'static str, &'static str, &'static str) {
     ("retroarch", "RetroArch", crate::retroarch::mark())
 }
 
-/// The column the Epic account's games hang in.
+/// The column one of Heroic's stores hangs its games in.
 ///
 /// Not in [`CATEGORY_TABLE`], for Steam's reason and RetroArch's both: it is a
 /// consequence of an account being signed in, and of a package being there.
 /// Its mark arrives with that package — see [`crate::heroic::mark`].
-fn epic_column_id() -> (&'static str, &'static str, &'static str) {
-    ("epic", crate::heroic::TITLE, crate::heroic::epic_mark())
+///
+/// One column per store rather than one for all three, so that a GOG game is
+/// listed under GOG: which store a game comes from is the first thing somebody
+/// looking for it knows, and three stores in one column would be a list whose
+/// every row has to be read to the end to find out.
+fn launcher_column_id(
+    launcher: crate::heroic::Launcher,
+) -> (&'static str, &'static str, &'static str) {
+    let id = match launcher {
+        crate::heroic::Launcher::Epic => "epic",
+        crate::heroic::Launcher::Gog => "gog",
+        crate::heroic::Launcher::Amazon => "amazon",
+    };
+    (id, launcher.title(), crate::heroic::mark(launcher))
 }
 
-/// What that column is called on the bar, for the press on the Epic Games row
+/// What that column is called on the bar, for the press on the store's row
 /// that takes the display to it.
+pub fn launcher_column(launcher: crate::heroic::Launcher) -> &'static str {
+    launcher_column_id(launcher).0
+}
+
+/// The Epic column's own name, for the callers that predate the other two
+/// stores.
 pub fn epic_column() -> &'static str {
-    epic_column_id().0
+    launcher_column(crate::heroic::Launcher::Epic)
 }
 
 /// The column the PlayStation 3 games hang in — not in [`CATEGORY_TABLE`],
@@ -2921,7 +2957,8 @@ pub fn hide_heroic_client(categories: &mut Vec<Category>) -> bool {
 /// away — [`offer_retroarch`] for the other integration, on its terms: under
 /// Steam, which every session has, and above RetroArch, whose column comes
 /// after this one's. `None` takes the row off.
-pub fn offer_epic(
+pub fn offer_launcher(
+    launcher: crate::heroic::Launcher,
     categories: &mut Vec<Category>,
     comment: Option<String>,
     arriving: Option<f32>,
@@ -2952,13 +2989,33 @@ pub fn offer_epic(
         }
     };
     let entries = &mut categories[at].entries;
-    entries.retain(|entry| !matches!(entry, Entry::Epic(_)));
+    // Only *this* store's row comes off: Heroic can hold three at once, and
+    // they stand beside each other under Steam and Windows Apps.
+    entries.retain(|entry| {
+        !matches!(entry, Entry::Epic(row) if row.launcher() == Some(launcher))
+    });
     if let Some(comment) = comment {
+        // The stores stand in their own order, whatever order they were
+        // rebuilt in: a row goes before the first row of a store that comes
+        // after it, and after every row that does not — so rebuilding GOG
+        // alone leaves GOG between Epic and Amazon rather than at the end of
+        // them.
         let at = entries
             .iter()
-            .take_while(|entry| matches!(entry, Entry::Steam(_) | Entry::Windows(_)))
-            .count();
-        let mut row = Emulation::new(comment, arriving);
+            .position(|entry| {
+                matches!(entry, Entry::Epic(row)
+                    if row.launcher().is_some_and(|other| other > launcher))
+            })
+            .unwrap_or_else(|| {
+                entries
+                    .iter()
+                    .take_while(|entry| {
+                        matches!(entry, Entry::Steam(_) | Entry::Windows(_))
+                            || matches!(entry, Entry::Epic(row) if row.launcher().is_some())
+                    })
+                    .count()
+            });
+        let mut row = Emulation::new(comment, arriving).of(launcher);
         row.setup_busy = setup_busy;
         entries.insert(at, Entry::Epic(row));
     }
@@ -3052,9 +3109,13 @@ pub fn shelve_windows(categories: &mut Vec<Category>, rows: Vec<Entry>) -> Shift
 /// Hang the Epic account's games in a column of their own, or take the column
 /// away — the same shape as [`shelve_steam`]. The rows arrive in the order
 /// they go in; see [`crate::heroic::Heroic::rows`].
-pub fn shelve_epic(categories: &mut Vec<Category>, rows: Vec<Entry>) -> Shifted {
+pub fn shelve_launcher(
+    launcher: crate::heroic::Launcher,
+    categories: &mut Vec<Category>,
+    rows: Vec<Entry>,
+) -> Shifted {
     let mut shifted = Shifted::default();
-    let (id, title, icon) = epic_column_id();
+    let (id, title, icon) = launcher_column_id(launcher);
     let standing = categories.iter().position(|column| column.id == id);
     match (standing, rows.is_empty()) {
         (None, true) => {}
@@ -3308,7 +3369,7 @@ fn rank(id: &str) -> Option<usize> {
     if id == windows_column_id().0 {
         return rank(GAMES).map(|games| games + 2);
     }
-    if id == epic_column_id().0 {
+    if id == launcher_column_id(crate::heroic::Launcher::Epic).0 {
         return rank(GAMES).map(|games| games + 3);
     }
     if id == retroarch_column_id().0 {
@@ -3594,7 +3655,13 @@ impl Entry {
             Entry::Group(group) => &group.title,
             Entry::Steam(_) => "Steam",
             Entry::RetroArch(_) => "RetroArch",
-            Entry::Epic(_) => crate::heroic::TITLE,
+            // One row per store Heroic holds, each named for its own — see
+            // [`crate::heroic::Launcher::title`]. A row with no launcher is
+            // one from before the other two existed, and is Epic's.
+            Entry::Epic(row) => row
+                .launcher()
+                .unwrap_or(crate::heroic::Launcher::Epic)
+                .title(),
             Entry::Ps3(_) => crate::ps3::TITLE,
             Entry::Game(game) => &game.name,
             Entry::Rom(rom) => &rom.name,
@@ -3822,7 +3889,10 @@ impl Entry {
             Entry::Rom(rom) => Some(&rom.glyph),
             // Epic's own mark on the row and on every game of its column:
             // a game with no cover yet still says whose library it is in.
-            Entry::Epic(_) | Entry::EpicGame(_) => Some(crate::heroic::epic_mark()),
+            Entry::Epic(row) => Some(crate::heroic::mark(
+                row.launcher().unwrap_or(crate::heroic::Launcher::Epic),
+            )),
+            Entry::EpicGame(game) => Some(crate::heroic::mark(game.launcher)),
             // The console's own mark, on the row and on every game of its
             // column whose icon has not been read yet.
             Entry::Ps3(_) | Entry::Ps3Game(_) => Some(crate::ps3::mark()),
@@ -4957,8 +5027,8 @@ mod tests {
     fn the_two_new_columns_stand_where_they_belong() {
         let at = |id: &str| rank(id).unwrap_or_else(|| panic!("{id} is placeable"));
         assert!(at(GAMES) < at(STEAM.0));
-        assert!(at(STEAM.0) < at(epic_column_id().0));
-        assert!(at(epic_column_id().0) < at(retroarch_column_id().0));
+        assert!(at(STEAM.0) < at(launcher_column_id(crate::heroic::Launcher::Epic).0));
+        assert!(at(launcher_column_id(crate::heroic::Launcher::Epic).0) < at(retroarch_column_id().0));
         assert!(at(retroarch_column_id().0) < at(crate::trophies::COLUMN));
         assert!(
             at(crate::trophies::COLUMN) < at(SOFTWARE),
@@ -5280,14 +5350,14 @@ mod tests {
             let mut categories = catalogue();
             offer_steam(&mut categories, None, None);
             if epic_first {
-                offer_epic(&mut categories, Some("Looking".to_string()), None, false);
+                offer_launcher(crate::heroic::Launcher::Epic, &mut categories, Some("Looking".to_string()), None, false);
                 offer_retroarch(&mut categories, Some("Looking".to_string()), None, false);
             } else {
                 offer_retroarch(&mut categories, Some("Looking".to_string()), None, false);
-                offer_epic(&mut categories, Some("Looking".to_string()), None, false);
+                offer_launcher(crate::heroic::Launcher::Epic, &mut categories, Some("Looking".to_string()), None, false);
             }
             // And rebuilt again, as every change of state rebuilds them.
-            offer_epic(&mut categories, Some("Signed in".to_string()), Some(0.5), false);
+            offer_launcher(crate::heroic::Launcher::Epic, &mut categories, Some("Signed in".to_string()), Some(0.5), false);
             offer_retroarch(&mut categories, Some("2 games".to_string()), None, false);
             let games = column(&categories, GAMES).expect("the Games column");
             let rows: Vec<&str> = games.entries.iter().map(Entry::title).collect();
@@ -5295,6 +5365,84 @@ mod tests {
             assert_eq!(games.entries[1].comment(), Some("Signed in"));
             assert_eq!(games.entries[1].progress().map(|bar| bar.share), Some(0.5));
         }
+    }
+
+    /// Heroic can hold three stores at once, and each gets a row of its own —
+    /// and a column of its own, so that a GOG game is listed under GOG.
+    #[test]
+    fn each_of_heroics_stores_gets_a_row_and_a_column() {
+        use crate::heroic::Launcher;
+        let mut categories = catalogue();
+        offer_launcher(
+            Launcher::Epic,
+            &mut categories,
+            Some("Signed in".to_string()),
+            None,
+            false,
+        );
+        offer_launcher(
+            Launcher::Gog,
+            &mut categories,
+            Some("Signed in".to_string()),
+            None,
+            false,
+        );
+        offer_launcher(
+            Launcher::Amazon,
+            &mut categories,
+            Some("Sign in".to_string()),
+            None,
+            false,
+        );
+        let games = column(&categories, GAMES).expect("the Games column");
+        let rows: Vec<&str> = games.entries.iter().map(Entry::title).collect();
+        assert_eq!(
+            rows,
+            vec!["Epic Games", "GOG", "Amazon Games", "A Puzzle"],
+            "three rows, in the order of the stores"
+        );
+        assert_eq!(games.entries[1].comment(), Some("Signed in"));
+        assert_eq!(games.entries[2].comment(), Some("Sign in"));
+
+        // And rebuilding one store's row leaves the other two standing.
+        offer_launcher(
+            Launcher::Gog,
+            &mut categories,
+            Some("2 games".to_string()),
+            None,
+            false,
+        );
+        let games = column(&categories, GAMES).expect("the Games column");
+        let rows: Vec<&str> = games.entries.iter().map(Entry::title).collect();
+        assert_eq!(rows, vec!["Epic Games", "GOG", "Amazon Games", "A Puzzle"]);
+        assert_eq!(games.entries[1].comment(), Some("2 games"));
+
+        // A column each, and each named for its store.
+        let mut categories = catalogue();
+        shelve_launcher(
+            Launcher::Gog,
+            &mut categories,
+            vec![Entry::EpicGame(crate::apps::EpicGame {
+                launcher: Launcher::Gog,
+                app_name: "1207658924".to_string(),
+                name: "The Witcher 3".to_string(),
+                note: String::new(),
+                progress: None,
+                installed: true,
+                start: None,
+                cover: None,
+                shape: None,
+                hero: None,
+                logo: None,
+            })],
+        );
+        let gog = column(&categories, launcher_column(Launcher::Gog)).expect("the GOG column");
+        assert_eq!(gog.title, "GOG");
+        assert_eq!(gog.entries[0].title(), "The Witcher 3");
+        assert!(
+            column(&categories, launcher_column(Launcher::Epic)).is_none(),
+            "and Epic's column is not the one that was built"
+        );
     }
 
     /// Heroic's own entry comes off the bar where the shell's row stands in

@@ -23642,6 +23642,7 @@ mod tests {
     fn an_epic_column_is_cards_at_epics_own_box_shape() {
         let epic = |shape: Option<f32>| {
             Entry::EpicGame(crate::apps::EpicGame {
+                                launcher: crate::heroic::Launcher::Epic,
                 app_name: "Quail".into(),
                 name: "20XX".into(),
                 note: String::new(),

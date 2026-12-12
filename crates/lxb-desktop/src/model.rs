@@ -4940,6 +4940,7 @@ mod tests {
     fn an_epic_game_that_finishes_installing_keeps_the_cursor_too() {
         let epic = |app: &str, installed: bool| {
             Entry::EpicGame(crate::apps::EpicGame {
+                                launcher: crate::heroic::Launcher::Epic,
                 app_name: app.to_string(),
                 name: app.to_string(),
                 note: String::new(),

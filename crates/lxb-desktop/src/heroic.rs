@@ -520,6 +520,10 @@ struct Account {
 #[derive(Debug, Clone, Deserialize)]
 struct Library {
     protocol: u32,
+    /// Which of Heroic's stores hold an account on this machine. See the
+    /// helper's own `Library::stores`.
+    #[serde(default)]
+    stores: Vec<Launcher>,
     account: Option<String>,
     #[serde(default)]
     refreshed: bool,
@@ -1010,6 +1014,10 @@ struct Kept {
 }
 
 struct Inner {
+    /// Which of Heroic's stores hold an account, as the helper last said.
+    /// Epic's is its own legendary user file; the other two are their library
+    /// files, which only exist once somebody has logged in.
+    stores: Vec<Launcher>,
     /// Whether this machine has no way to the internet, as the shell last
     /// heard — see [`Heroic::set_online`].
     offline: bool,
@@ -1342,6 +1350,10 @@ pub struct Change {
 /// What pressing the Epic Games row means, asked when it is pressed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Press {
+    /// Nobody is signed in to this store, and its sign-in is Heroic's own
+    /// page: the press opens Heroic's window. GOG's and Amazon's, which keep
+    /// no sign-in of their own outside it.
+    SignInInHeroic,
     /// The helper has not answered yet; the press asks again.
     Waiting,
     /// Offer to install Heroic.
@@ -1409,6 +1421,7 @@ impl Heroic {
                 landed: HashMap::new(),
                 removing: HashSet::new(),
                 broken: None,
+                stores: Vec::new(),
                 offline: false,
                 search: String::new(),
                 kept: Kept::default(),
@@ -2078,6 +2091,7 @@ impl Heroic {
                         tracing::info!(?reason, "the Epic library was not asked of Epic this time");
                     }
                     inner.account = library.account;
+                    inner.stores = library.stores;
                     // A refresh that failed still carries the last good list;
                     // only a signed-out answer empties the column.
                     if inner.account.is_none() || !library.games.is_empty() || library.refreshed {
@@ -2423,8 +2437,15 @@ impl Heroic {
         )
     }
 
-    /// What pressing the row means now.
-    pub fn press(&self) -> Press {
+    /// What pressing one store's row means now.
+    ///
+    /// The states of Heroic *itself* — not installed, no Proton, broken — are
+    /// the same answer for every store, because they are about the one program
+    /// all three live in. What each store then adds is whether it holds an
+    /// account, and how one is got: Epic's through the helper's own device
+    /// code, the other two through Heroic's own page, which is the only place
+    /// their sign-ins exist at all.
+    pub fn press(&self, launcher: Launcher) -> Press {
         let Some(inner) = self.inner.as_ref() else {
             return Press::Waiting;
         };
@@ -2443,9 +2464,18 @@ impl Heroic {
                 crate::i18n::text("shell-it-cannot-be-downloaded-on-this-machine").to_string(),
             ),
             Found::Here { proton: false, .. } => Press::SetUp,
-            Found::Here { .. } if inner.account.is_none() => Press::SignIn,
+            Found::Here { .. } if !self.signed_in(launcher) => match launcher {
+                Launcher::Epic => Press::SignIn,
+                _ => Press::SignInInHeroic,
+            },
             Found::Here { .. } => Press::Enter,
         }
+    }
+
+    /// The same, for the Epic Games row — the callers that predate the other
+    /// two stores.
+    pub fn epic_press(&self) -> Press {
+        self.press(Launcher::Epic)
     }
 
     pub fn reading_library(&self) -> bool {
@@ -2458,8 +2488,23 @@ impl Heroic {
 
     /// The line under the row. `None` on a machine without the integration,
     /// which takes the row off the bar.
-    pub fn note(&self) -> Option<String> {
+    pub fn note(&self, launcher: Launcher) -> Option<String> {
         let inner = self.inner.as_ref()?;
+        // The states of Heroic *itself* are said once, on Epic's row: the
+        // other two are stores inside it, and three rows saying "press to
+        // download and set up" would be three names for one press.
+        if launcher != Launcher::Epic {
+            return match &inner.found {
+                // A store's own line: who is signed in, or that nobody is.
+                // Heroic keeps no account name for either of these where the
+                // shell can read it, so what is said is that there is one.
+                Found::Here { .. } if self.signed_in(launcher) => {
+                    Some(crate::i18n::text("steam-account-signed-in").to_string())
+                }
+                Found::Here { .. } => Some(crate::i18n::text("shell-sign-in").to_string()),
+                _ => None,
+            };
+        }
         if let Some(installing) = &inner.installing {
             return Some(installing_sentence(installing));
         }
@@ -2535,27 +2580,91 @@ impl Heroic {
         }
     }
 
-    /// The Epic Games column, in the shape the Steam column has: the field
-    /// that searches it and the row that empties it, the Alphabetical index,
-    /// and then the games in the order chosen under Sort. Empty — which takes
-    /// the column away — for a machine where nobody is signed in.
+    /// Which stores have a row on the bar, in the order they stand.
+    ///
+    /// Epic's wherever Heroic is on the machine at all — it is the store this
+    /// integration was built around, and the row that offers to install Heroic
+    /// in the first place. The other two once Heroic is here: a store nobody
+    /// has logged into is a row whose press opens Heroic for them to, which is
+    /// the only way to reach GOG's and Amazon's own sign-in pages.
+    pub fn stores(&self) -> Vec<Launcher> {
+        let Some(inner) = self.inner.as_ref() else {
+            return Vec::new();
+        };
+        match &inner.found {
+            Found::Here { .. } => Launcher::CHOICES.to_vec(),
+            _ => vec![Launcher::Epic],
+        }
+    }
+
+    /// Whether one of Heroic's stores holds an account.
+    ///
+    /// Epic's is Heroic's own legendary user file, which the helper reports as
+    /// the account. The other two keep nothing on the disk until somebody has
+    /// logged in, so their library files *are* the account.
+    pub fn signed_in(&self, launcher: Launcher) -> bool {
+        let Some(inner) = self.inner.as_ref() else {
+            return false;
+        };
+        match launcher {
+            Launcher::Epic => inner.account.is_some(),
+            other => inner.stores.contains(&other),
+        }
+    }
+
+    /// Which store a game belongs to, by Heroic's own app name.
+    pub fn launcher_of(&self, app_name: &str) -> Option<Launcher> {
+        self.inner
+            .as_ref()?
+            .games
+            .iter()
+            .find(|game| game.app_name == app_name)
+            .map(|game| game.runner)
+    }
+
+    /// The games one store holds, in the order the helper gave them.
+    pub fn games(&self, launcher: Launcher) -> Vec<&Game> {
+        self.inner
+            .as_ref()
+            .map(|inner| {
+                inner
+                    .games
+                    .iter()
+                    .filter(|game| game.runner == launcher)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// The column one of Heroic's stores hangs in, in the shape the Steam
+    /// column has: the field that searches it and the row that empties it, the
+    /// Alphabetical index, and then the games in the order chosen under Sort.
+    /// Empty — which takes the column away — for a store nobody is signed in
+    /// to, or one with nothing in it.
     ///
     /// The index is built out of the library's own order, installed first and
     /// each half by name, whatever the column is listed in: what a letter is
     /// asked is still "which of these can I play". See
     /// [`crate::steam::Steam::alphabetical`], which this shares.
-    pub fn rows(&self) -> Vec<Entry> {
+    pub fn rows(&self, launcher: Launcher) -> Vec<Entry> {
         let Some(inner) = self.inner.as_ref() else {
             return Vec::new();
         };
         let Found::Here { command, .. } = &inner.found else {
             return Vec::new();
         };
-        if inner.account.is_none() || inner.games.is_empty() {
+        if !self.signed_in(launcher) {
             return Vec::new();
         }
         use lxb_steam::library::Sort;
-        let mut library: Vec<&Game> = inner.games.iter().collect();
+        let mut library: Vec<&Game> = inner
+            .games
+            .iter()
+            .filter(|game| game.runner == launcher)
+            .collect();
+        if library.is_empty() {
+            return Vec::new();
+        }
         library.sort_by(|a, b| compare(Sort::InstalledFirst, a, b));
         let total = library.len();
         let matched: Vec<&Game> = match lxb_steam::library::sought(&inner.search) {
@@ -2605,7 +2714,10 @@ impl Heroic {
         let Found::Here { command, .. } = &inner.found else {
             return Vec::new();
         };
-        if inner.account.is_none() {
+        // Whatever store the games belong to. A signed-out answer from the
+        // helper empties the list — see the `Library` arm — so there is
+        // nothing stale here to keep out.
+        if inner.games.is_empty() {
             return Vec::new();
         }
         let mut library: Vec<&Game> = inner.games.iter().collect();
@@ -2752,9 +2864,9 @@ impl Heroic {
     /// out), and below it the column's order, Heroic's own window — as the
     /// Steam row carries Open Steam — and the way out. Empty — no menu at
     /// all — while the helper has not answered.
-    pub fn row_menu(&self) -> Vec<menu::Entry> {
+    pub fn row_menu(&self, launcher: Launcher) -> Vec<menu::Entry> {
         let mut rows = Vec::new();
-        let press = self.press();
+        let press = self.press(launcher);
         let removable = self.installed_where().is_some();
         match press {
             Press::Waiting | Press::Cannot(_) => return rows,
@@ -2765,6 +2877,10 @@ impl Heroic {
                 )
                 .glyph(icons::LAUNCH),
             ),
+            // Epic's sign-in is this shell's, through the helper's own device
+            // code. GOG's and Amazon's are Heroic's own page — see
+            // [`Press::SignInInHeroic`] — so the row that leads there is the
+            // one below the rule, and it is what the press does too.
             Press::SignIn => rows.push(
                 menu::Entry::new(
                     menu::Command::EpicSignIn,
@@ -2772,7 +2888,18 @@ impl Heroic {
                 )
                 .glyph(icons::LAUNCH),
             ),
-            Press::Enter => {
+            Press::SignInInHeroic => rows.push(
+                menu::Entry::new(
+                    menu::Command::EpicOpenHeroic,
+                    crate::i18n::text("shell-sign-in"),
+                )
+                .glyph(icons::LAUNCH),
+            ),
+            // Only Epic's library can be asked for again from here, and only
+            // its sign-in can be given up here: this shell reads GOG's and
+            // Amazon's files and never writes them, so what refreshes one of
+            // those, or signs out of it, is Heroic's own page.
+            Press::Enter if launcher == Launcher::Epic => {
                 rows.push(
                     menu::Entry::new(
                         menu::Command::EpicRefresh,
@@ -2789,15 +2916,18 @@ impl Heroic {
                     .grave(),
                 );
             }
+            Press::Enter => {}
         }
-        if press == Press::Enter && !self.rows().is_empty() {
+        if press == Press::Enter && !self.rows(launcher).is_empty() {
             rows.push(
                 menu::Entry::new(menu::Command::EpicSort, crate::i18n::text("shell-sort"))
                     .glyph(icons::SORT)
                     .group(1),
             );
         }
-        if matches!(press, Press::SetUp | Press::SignIn | Press::Enter) {
+        if matches!(press, Press::SetUp | Press::SignIn | Press::Enter)
+            && launcher == Launcher::Epic
+        {
             rows.push(
                 menu::Entry::new(
                     menu::Command::EpicOpenHeroic,
@@ -3634,7 +3764,12 @@ fn without_electron_as_node(command: &[String]) -> Vec<String> {
 /// What starts one game: Heroic's own shortcut, word for word, with its
 /// window kept away for this launch. `None` for a name that is not Epic's
 /// plain letters and digits, which is never a real one.
-fn launch_argv(command: &[String], app_name: &str, left: bool) -> Option<Vec<String>> {
+fn launch_argv(
+    command: &[String],
+    app_name: &str,
+    launcher: Launcher,
+    left: bool,
+) -> Option<Vec<String>> {
     let plain = !app_name.is_empty()
         && app_name
             .bytes()
@@ -3657,8 +3792,12 @@ fn launch_argv(command: &[String], app_name: &str, left: bool) -> Option<Vec<Str
         argv.push("--no-gui".to_string());
     }
     argv.push("--no-sandbox".to_string());
+    // The runner is the store's own: Heroic launches through legendary, gogdl
+    // or nile depending on what the address names, and a GOG game asked for
+    // through legendary is a game Heroic has never heard of.
     argv.push(format!(
-        "heroic://launch?appName={app_name}&runner=legendary&gui=false"
+        "heroic://launch?appName={app_name}&runner={}&gui=false",
+        launcher.runner()
     ));
     Some(argv)
 }
@@ -3683,6 +3822,7 @@ fn game_row(inner: &Inner, command: &[String], game: &Game) -> Entry {
         ),
     };
     Entry::EpicGame(apps::EpicGame {
+        launcher: game.runner,
         app_name: game.app_name.clone(),
         name: game.title.clone(),
         note,
@@ -3692,6 +3832,7 @@ fn game_row(inner: &Inner, command: &[String], game: &Game) -> Entry {
             launch_argv(
                 command,
                 &game.app_name,
+                game.runner,
                 crate::settings::epic_left_after_a_game(),
             )
         }),
@@ -3938,6 +4079,7 @@ esac
                 landed: HashMap::new(),
                 removing: HashSet::new(),
                 broken: None,
+                stores: Vec::new(),
                 offline: false,
                 search: String::new(),
                 kept: Kept::default(),
@@ -4056,6 +4198,7 @@ esac
         assert_eq!(heroic.doing("Quail"), Doing::Waiting);
         let menu: Vec<_> = heroic
             .game_menu(&apps::EpicGame {
+                                launcher: crate::heroic::Launcher::Epic,
                 app_name: "Quail".into(),
                 name: "The Quail".into(),
                 note: String::new(),
@@ -4124,7 +4267,7 @@ esac
             assert!(Instant::now() < until, "never held");
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert!(heroic.note().unwrap().starts_with("The Quail · "));
+        assert!(heroic.note(Launcher::Epic).unwrap().starts_with("The Quail · "));
         let back = heroic.inner.as_ref().unwrap().back.clone();
 
         // Still open: still held.
@@ -4138,6 +4281,77 @@ esac
         answer(&helper, &Ask::Probe, &back);
         let change = poll_until(&mut heroic, |change| change.fetched.is_some());
         assert!(change.fetched.unwrap().worked);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// One GOG game, as the helper reads it out of Heroic's own cache.
+    fn gog_game(app: &str, title: &str, installed: bool) -> Game {
+        Game {
+            runner: Launcher::Gog,
+            app_name: app.to_string(),
+            title: title.to_string(),
+            cover_file: None,
+            hero_file: None,
+            logo_file: None,
+            installed: installed.then_some(Installed {
+                size: 40_000_000_000,
+                update: false,
+            }),
+            store: None,
+            played_minutes: 0,
+            last_played: None,
+            offline: true,
+        }
+    }
+
+    /// Three stores at once: each gets its own column, and a game stands in
+    /// the column of the store it came from — not in Epic's, which is what a
+    /// single list would have done with it.
+    #[test]
+    fn every_store_has_a_column_of_its_own() {
+        let dir = scratch("stores");
+        let helper = fake_helper(&dir);
+        let mut heroic = signed_in(
+            helper,
+            vec![
+                game("epic-one", true, None),
+                gog_game("1207658924", "The Witcher 3", true),
+            ],
+        );
+        // Heroic holds GOG as well — the helper says so with every library
+        // reply, and the shell keeps it.
+        if let Some(inner) = heroic.inner.as_mut() {
+            inner.stores = vec![Launcher::Gog];
+        }
+        assert!(heroic.signed_in(Launcher::Epic));
+        assert!(heroic.signed_in(Launcher::Gog));
+        assert!(!heroic.signed_in(Launcher::Amazon));
+        assert_eq!(
+            heroic.stores(),
+            vec![Launcher::Epic, Launcher::Gog, Launcher::Amazon],
+            "Heroic is here, so all three rows are on the bar — the two \
+             nobody has logged into as a way to reach its own sign-in page"
+        );
+
+        let names = |rows: Vec<Entry>| -> Vec<String> {
+            rows.into_iter()
+                .filter_map(|entry| match entry {
+                    Entry::EpicGame(game) => Some(game.name),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(names(heroic.rows(Launcher::Epic)), vec!["The epic-one"]);
+        assert_eq!(names(heroic.rows(Launcher::Gog)), vec!["The Witcher 3"]);
+        assert!(
+            heroic.rows(Launcher::Amazon).is_empty(),
+            "a store with nothing in it has no column"
+        );
+
+        // And the press: a store nobody is signed in to opens Heroic, whose
+        // own page is where its sign-in lives.
+        assert_eq!(heroic.press(Launcher::Gog), Press::Enter);
+        assert_eq!(heroic.press(Launcher::Amazon), Press::SignInInHeroic);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4166,7 +4380,7 @@ esac
             };
         }
         heroic.remove("Here");
-        let rows = heroic.rows();
+        let rows = heroic.rows(Launcher::Epic);
         let row = |app: &str| {
             rows.iter()
                 .find_map(|entry| entry.epic_game().filter(|game| game.app_name == app))
@@ -4184,7 +4398,7 @@ esac
         assert_eq!(row("Here").note, crate::i18n::text("shell-removing"));
         // The row of the whole column says it too, as a bar.
         assert_eq!(heroic.arriving(), Some(0.25));
-        assert!(heroic.note().unwrap().starts_with("The Slow · "));
+        assert!(heroic.note(Launcher::Epic).unwrap().starts_with("The Slow · "));
         // And so does the card in the corner of the guide: the game being
         // fetched, never the one waiting behind it, with the row's reading.
         let coming = heroic.downloading().expect("a card for the download");
@@ -4237,7 +4451,7 @@ esac
         );
         let note = |heroic: &Heroic, app: &str| {
             heroic
-                .rows()
+                .rows(Launcher::Epic)
                 .iter()
                 .find_map(|entry| entry.epic_game().filter(|game| game.app_name == app))
                 .unwrap()
@@ -4267,7 +4481,7 @@ esac
         assert!(heroic.has_update("Old"), "still there");
         assert!(!heroic.offers_update("Old"), "but the press plays");
         assert!(heroic
-            .note()
+            .note(Launcher::Epic)
             .unwrap()
             .ends_with(crate::i18n::text("epic-no-connection")));
         // What an uninstall would take off is said whatever the connection.
@@ -4325,7 +4539,7 @@ esac
         assert!(heroic.has_update("Old"));
         assert!(!heroic.has_update("Here"));
         assert!(!heroic.has_update("Slow"));
-        let rows = heroic.rows();
+        let rows = heroic.rows(Launcher::Epic);
         let note = |app: &str| {
             rows.iter()
                 .find_map(|entry| entry.epic_game().filter(|game| game.app_name == app))
@@ -4342,6 +4556,7 @@ esac
         assert!(heroic.question(Question::Update, "Here").is_none());
         let menu: Vec<_> = heroic
             .game_menu(&apps::EpicGame {
+                                launcher: crate::heroic::Launcher::Epic,
                 app_name: "Old".into(),
                 name: "The Old".into(),
                 note: String::new(),
@@ -4574,6 +4789,7 @@ esac
             vec![game("Here", true, None), game("Away", false, None)],
         );
         let epic = |app: &str, here: bool| apps::EpicGame {
+                        launcher: crate::heroic::Launcher::Epic,
             app_name: app.into(),
             name: format!("The {app}"),
             note: String::new(),
@@ -4626,7 +4842,7 @@ esac
                 .any(|row| row.command == menu::Command::EpicOpenHeroic));
         }
         assert_eq!(
-            shape(heroic.row_menu()),
+            shape(heroic.row_menu(Launcher::Epic)),
             [
                 (menu::Command::EpicRefresh, Some(icons::REFRESH), 0),
                 (menu::Command::EpicSignOut, Some(icons::SIGN_OUT), 0),
@@ -4671,7 +4887,7 @@ esac
                 .collect()
         };
 
-        let rows = heroic.rows();
+        let rows = heroic.rows(Launcher::Epic);
         assert!(matches!(&rows[0], Entry::Search(search) if search.of == apps::Searched::Epic));
         assert_eq!(
             apps::head_rows(&rows),
@@ -4719,7 +4935,7 @@ esac
             ),
         ] {
             assert!(heroic.set_sort(sort));
-            assert_eq!(titles(&heroic.rows()), expected, "{sort:?}");
+            assert_eq!(titles(&heroic.rows(Launcher::Epic)), expected, "{sort:?}");
         }
         let orders = heroic.orders();
         assert!(orders.sizes && orders.playtimes && orders.played);
@@ -4729,15 +4945,15 @@ esac
             !heroic.set_search("ANN"),
             "the same search twice is no change"
         );
-        let found = heroic.rows();
+        let found = heroic.rows(Launcher::Epic);
         assert_eq!(titles(&found), ["Anno"]);
         assert!(
             matches!(&found[1], Entry::Search(_)),
             "and the row that empties it"
         );
         assert!(heroic.set_search("nothing like it"));
-        assert_eq!(titles(&heroic.rows()), Vec::<String>::new());
-        assert!(!heroic.rows().is_empty(), "the field stays to be emptied");
+        assert_eq!(titles(&heroic.rows(Launcher::Epic)), Vec::<String>::new());
+        assert!(!heroic.rows(Launcher::Epic).is_empty(), "the field stays to be emptied");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4829,7 +5045,7 @@ esac
             .iter()
             .map(|word| word.to_string())
             .collect();
-        let argv = launch_argv(&command, "051eaac0842c46d7a5a62858ad534d5a", false).unwrap();
+        let argv = launch_argv(&command, "051eaac0842c46d7a5a62858ad534d5a", Launcher::Epic, false).unwrap();
         assert_eq!(
             argv[..5],
             [
@@ -4849,12 +5065,12 @@ esac
                 "heroic://launch?appName=051eaac0842c46d7a5a62858ad534d5a&runner=legendary&gui=false"
             ]
         );
-        assert_eq!(launch_argv(&command, "a&runner=x", false), None);
+        assert_eq!(launch_argv(&command, "a&runner=x", Launcher::Epic, false), None);
 
         // Left running after the game: detached, so the process the shell
         // watches is a courier, and without the flag that closes Heroic with
         // its game.
-        let left = launch_argv(&command, "051eaac0842c46d7a5a62858ad534d5a", true).unwrap();
+        let left = launch_argv(&command, "051eaac0842c46d7a5a62858ad534d5a", Launcher::Epic, true).unwrap();
         assert_eq!(left[..2], ["setsid", "-f"]);
         assert!(!left.contains(&"--no-gui".to_string()));
         assert!(left.last().unwrap().ends_with("&gui=false"));

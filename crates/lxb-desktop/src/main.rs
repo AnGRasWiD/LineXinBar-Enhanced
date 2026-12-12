@@ -1458,7 +1458,8 @@ fn main() -> anyhow::Result<()> {
     // its own entry stays on the bar and no row stands in for it.
     if heroic_helper.is_some() && settings::epic_integration() {
         apps::hide_heroic_client(&mut categories);
-        apps::offer_epic(
+        apps::offer_launcher(
+            crate::heroic::Launcher::Epic,
             &mut categories,
             Some(crate::i18n::text("epic-looking").to_string()),
             None,
@@ -11932,7 +11933,9 @@ impl Shell {
         match self.panels.get(self.focused_panel).and_then(|panel| {
             panel.cursor.current_entry(&self.lattice).map(|entry| {
                 (
-                    entry.epic().is_some(),
+                    entry
+                        .epic()
+                        .map(|row| row.launcher().unwrap_or(heroic::Launcher::Epic)),
                     entry.epic_game().is_some_and(|game| {
                         game.start.is_none()
                             || self.heroic.doing(&game.app_name) != heroic::Doing::Nothing
@@ -11942,7 +11945,7 @@ impl Shell {
                 )
             })
         }) {
-            Some((true, _)) => return self.press_epic_row(),
+            Some((Some(launcher), _)) => return self.press_launcher_row(launcher),
             Some((_, true)) => return self.press_epic_game(),
             _ => {}
         }
@@ -22631,7 +22634,7 @@ impl Shell {
         if self.retroarch.note().is_some() {
             apps::hide_retroarch_client(&mut categories);
         }
-        if self.heroic.note().is_some() {
+        if self.heroic.note(heroic::Launcher::Epic).is_some() {
             apps::hide_heroic_client(&mut categories);
         }
         if self.ps3.note().is_some() {
@@ -27748,7 +27751,7 @@ impl Shell {
         // A setup that has just worked goes on to what it was for, once the
         // machine has been asked again what is here.
         if change.rows && self.heroic_after_setup {
-            match self.heroic.press() {
+            match self.heroic.press(heroic::Launcher::Epic) {
                 heroic::Press::SignIn => {
                     self.heroic_after_setup = false;
                     self.heroic.begin_sign_in();
@@ -27763,7 +27766,7 @@ impl Shell {
         // on a row that says it is signed in.
         if change.rows && self.heroic_enter && self.epic_column().is_some() {
             self.heroic_enter = false;
-            if self.selected_epic().is_some() && self.step_to_epic_column() {
+            if self.selected_epic().is_some() && self.step_to_launcher_column(heroic::Launcher::Epic) {
                 self.sounds.step();
             }
         }
@@ -27776,45 +27779,63 @@ impl Shell {
     /// — see [`Shell::shelve_games`]: a game that has just been installed
     /// moves to the top half of the column, and so does the cursor watching it.
     fn rebuild_heroic(&mut self) {
-        let note = self.heroic.note();
-        let arriving = self.heroic.arriving();
-        let shifted = apps::offer_epic(
-            &mut self.lattice.categories,
-            note,
-            arriving,
-            self.heroic.reading_library() || self.heroic.installing().is_some(),
-        );
-        self.absorb(shifted);
-        let standing: Vec<Option<String>> = match self.epic_column() {
-            Some(at) => self
+        let here = self.heroic.stores();
+        for launcher in heroic::Launcher::CHOICES {
+            let holds_it = here.contains(&launcher);
+            // A store Heroic does not hold has no row and no column: its row
+            // comes off the bar the same way a window's does, and its column
+            // with it. The rows of the stores it *does* hold are put back
+            // from what the helper last said.
+            let note = holds_it.then(|| self.heroic.note(launcher)).flatten();
+            let arriving = holds_it.then(|| self.heroic.arriving()).flatten();
+            let busy = holds_it
+                && (self.heroic.reading_library() || self.heroic.installing().is_some());
+            let shifted = apps::offer_launcher(
+                launcher,
+                &mut self.lattice.categories,
+                note,
+                arriving,
+                busy,
+            );
+            self.absorb(shifted);
+
+            // Where each display was standing in this store's column, and one
+            // level further in — a letter of its index — as Steam's column
+            // keeps its own. See `shelve_games`: a row number means nothing
+            // across a list that has just changed, so the game is kept.
+            let standing: Vec<Option<String>> = match self.launcher_column(launcher) {
+                Some(at) => self
+                    .panels
+                    .iter()
+                    .map(|panel| panel.cursor.epic_game_in_column(&self.lattice, at))
+                    .collect(),
+                None => Vec::new(),
+            };
+            let inside: Vec<Option<String>> = self
                 .panels
                 .iter()
-                .map(|panel| panel.cursor.epic_game_in_column(&self.lattice, at))
-                .collect(),
-            None => Vec::new(),
-        };
-        // And one level further in, for a display standing in a letter of the
-        // index, as Steam's column keeps its own. See `shelve_games`.
-        let inside: Vec<Option<String>> = self
-            .panels
-            .iter()
-            .map(|panel| panel.cursor.epic_game_inside(&self.lattice))
-            .collect();
-        let rows = self.heroic.rows();
-        let shifted = apps::shelve_epic(&mut self.lattice.categories, rows);
-        self.absorb(shifted);
-        let Some(at) = self.epic_column() else {
-            return;
-        };
-        let lattice = &self.lattice;
-        for (panel, was) in self.panels.iter_mut().zip(standing) {
-            if let Some(app_name) = was {
-                panel.cursor.keep_on_epic_game(lattice, at, &app_name);
+                .map(|panel| panel.cursor.epic_game_inside(&self.lattice))
+                .collect();
+            let rows = if holds_it {
+                self.heroic.rows(launcher)
+            } else {
+                Vec::new()
+            };
+            let shifted = apps::shelve_launcher(launcher, &mut self.lattice.categories, rows);
+            self.absorb(shifted);
+            let Some(at) = self.launcher_column(launcher) else {
+                continue;
+            };
+            let lattice = &self.lattice;
+            for (panel, was) in self.panels.iter_mut().zip(standing) {
+                if let Some(app_name) = was {
+                    panel.cursor.keep_on_epic_game(lattice, at, &app_name);
+                }
             }
-        }
-        for (panel, was) in self.panels.iter_mut().zip(inside) {
-            if let Some(app_name) = was {
-                panel.cursor.keep_inside_on_epic_game(lattice, &app_name);
+            for (panel, was) in self.panels.iter_mut().zip(inside) {
+                if let Some(app_name) = was {
+                    panel.cursor.keep_inside_on_epic_game(lattice, &app_name);
+                }
             }
         }
         for panel in &mut self.panels {
@@ -27822,15 +27843,22 @@ impl Shell {
         }
     }
 
-    /// What pressing the Epic Games row does — see [`heroic::Heroic::press`],
-    /// which is the whole of the decision.
-    fn press_epic_row(&mut self) {
+    /// What pressing one of Heroic's stores' rows does — see
+    /// [`heroic::Heroic::press`], which is the whole of the decision.
+    ///
+    /// Epic's row is the integration's own: it is the one that offers to
+    /// install Heroic, and the one that signs in through the helper's own
+    /// device code. GOG's and Amazon's are stores inside a Heroic that is
+    /// already here, and their sign-in is Heroic's own page — so a press on
+    /// one of those with nobody signed in opens Heroic rather than a panel
+    /// this shell does not have.
+    fn press_launcher_row(&mut self, launcher: heroic::Launcher) {
         if self.heroic.installing().is_some() {
             self.heroic_installing_panel = true;
             self.show_installing_epic();
             return;
         }
-        match self.heroic.press() {
+        match self.heroic.press(launcher) {
             heroic::Press::Waiting => self.heroic.reprobe(),
             heroic::Press::Install | heroic::Press::SetUp => self.offer_to_set_up_epic(),
             heroic::Press::Cannot(why) => self.say_about_epic(vec![dialog::Line::Note(why)]),
@@ -27838,8 +27866,9 @@ impl Shell {
                 self.heroic.begin_sign_in();
                 self.show_epic_panel();
             }
+            heroic::Press::SignInInHeroic => self.open_heroic(),
             heroic::Press::Enter => {
-                if self.step_to_epic_column() {
+                if self.step_to_launcher_column(launcher) {
                     self.sounds.step();
                 } else {
                     // Signed in with no column yet: the library has not
@@ -27851,11 +27880,17 @@ impl Shell {
         }
     }
 
+    /// The same, for the Epic Games row — the callers that predate the other
+    /// two stores.
+    fn press_epic_row(&mut self) {
+        self.press_launcher_row(heroic::Launcher::Epic);
+    }
+
     /// Ask whether to set Epic Games up: the whole of it where there is no
     /// Heroic, and only what is left where there is one without a Proton.
     ///
     fn offer_to_set_up_epic(&mut self) {
-        let (lines, choices) = if self.heroic.press() == heroic::Press::SetUp {
+        let (lines, choices) = if self.heroic.press(heroic::Launcher::Epic) == heroic::Press::SetUp {
             (
                 vec![
                     dialog::Line::Heading(heroic::TITLE.to_string()),
@@ -28057,6 +28092,15 @@ impl Shell {
         self.open_with_a_loading_screen(name, icon, |lattice| lattice.open_command(opening));
     }
 
+    /// The mark for one of Heroic's games — the store it belongs to — for the
+    /// panels and the notifications about it.
+    fn launcher_mark(&self, app_name: &str) -> String {
+        self.heroic
+            .launcher_of(app_name)
+            .map(|launcher| heroic::mark(launcher).to_string())
+            .unwrap_or_else(|| heroic::epic_mark().to_string())
+    }
+
     /// A panel about Epic Games with one way out.
     fn say_about_epic(&mut self, lines: Vec<dialog::Line>) {
         let from = self.dialog_origin();
@@ -28075,10 +28119,10 @@ impl Shell {
         );
     }
 
-    /// Take the focused display to the Epic Games column. `false` when there
-    /// is none, which is every session nobody has signed in on.
-    fn step_to_epic_column(&mut self) -> bool {
-        let Some(at) = self.epic_column() else {
+    /// Take the focused display to one of Heroic's stores' columns. `false`
+    /// when there is none, which is every session nobody has signed in on.
+    fn step_to_launcher_column(&mut self, launcher: heroic::Launcher) -> bool {
+        let Some(at) = self.launcher_column(launcher) else {
             return false;
         };
         let lattice = &self.lattice;
@@ -28090,12 +28134,18 @@ impl Shell {
         true
     }
 
-    /// Where the Epic Games column is, if it is on the bar.
-    fn epic_column(&self) -> Option<usize> {
+    /// Where one of Heroic's stores' columns is, if it is on the bar.
+    fn launcher_column(&self, launcher: heroic::Launcher) -> Option<usize> {
         self.lattice
             .categories
             .iter()
-            .position(|column| column.id == apps::epic_column())
+            .position(|column| column.id == apps::launcher_column(launcher))
+    }
+
+    /// Where the Epic Games column is, if it is on the bar — for the callers
+    /// that predate the other two stores.
+    fn epic_column(&self) -> Option<usize> {
+        self.launcher_column(heroic::Launcher::Epic)
     }
 
     /// The Epic Games row, where the bar is standing on it.
@@ -28119,29 +28169,48 @@ impl Shell {
     /// The menu over the Epic Games row — see [`heroic::Heroic::row_menu`].
     fn epic_entry_menu(&self) -> Option<([f32; 4], Option<String>, Vec<menu::Entry>)> {
         let panel = self.panels.get(self.focused_panel)?;
-        let signed_in = signed_in_sentence(
-            self.heroic.account(),
-            self.heroic.is_here(),
-            settings::show_game_account_names(),
-        );
+        // Which store's row this is: Heroic can hold three, and each has its
+        // own name, its own sign-in and its own library.
+        let launcher = self
+            .selected_epic()
+            .and_then(|row| row.launcher())
+            .unwrap_or(heroic::Launcher::Epic);
+        let signed_in = if launcher == heroic::Launcher::Epic {
+            signed_in_sentence(
+                self.heroic.account(),
+                self.heroic.is_here(),
+                settings::show_game_account_names(),
+            )
+        } else {
+            Some(if self.heroic.signed_in(launcher) {
+                crate::i18n::text("steam-account-signed-in").to_string()
+            } else {
+                crate::i18n::text("shell-sign-in").to_string()
+            })
+        };
         let information = launcher_information_rows(
-            heroic::TITLE,
+            launcher.title(),
             self.heroic.installed_versions(),
             signed_in,
             self.heroic.saved_sign_ins(),
         );
-        let mut rows = self.heroic.row_menu();
+        let mut rows = self.heroic.row_menu(launcher);
         self.offer_program_data_row(&mut rows, Program::Heroic);
         put_the_information_first(&mut rows, information);
         if rows.is_empty() {
             return None;
         }
         let anchor = ui::launch_origin(panel.width as f32, panel.height as f32);
-        Some((anchor, Some(heroic::TITLE.to_string()), rows))
+        Some((anchor, Some(launcher.title().to_string()), rows))
     }
 
-    /// A press on an Epic game that does not start it: the question that fits
-    /// what is happening to it.
+    /// A press on one of Heroic's games that does not start it: the question
+    /// that fits what is happening to it.
+    ///
+    /// **A GOG or Amazon game is installed by Heroic itself.** The helper
+    /// installs Epic's through legendary, and neither gogdl nor nile is its to
+    /// run — so the press opens Heroic's own page for that store, which is
+    /// where those two are installed and uninstalled.
     fn press_epic_game(&mut self) {
         let Some(game) = self.selected_epic_game() else {
             return;
@@ -28151,6 +28220,11 @@ impl Shell {
             game.name.clone(),
             game.start.is_some(),
         );
+        let launcher = game.launcher;
+        if launcher != heroic::Launcher::Epic && !here {
+            self.open_heroic();
+            return;
+        }
         let question = match self.heroic.doing(&app_name) {
             heroic::Doing::Removing => {
                 let from = self.dialog_origin();
@@ -28204,11 +28278,22 @@ impl Shell {
         }
     }
 
-    /// The question about the Epic game the menu was raised over.
+    /// The question about the game the menu was raised over.
+    ///
+    /// Installing or removing a GOG or Amazon game is Heroic's own page, for
+    /// the reason [`Shell::press_epic_game`] says.
     fn ask_about_selected_epic_game(&mut self, question: heroic::Question) {
-        if let Some(app_name) = self.selected_epic_game().map(|game| game.app_name.clone()) {
-            self.ask_about_epic_game(app_name, question);
+        let Some(game) = self.selected_epic_game() else {
+            return;
+        };
+        let (app_name, launcher) = (game.app_name.clone(), game.launcher);
+        if launcher != heroic::Launcher::Epic
+            && matches!(question, heroic::Question::Install | heroic::Question::Uninstall)
+        {
+            self.open_heroic();
+            return;
         }
+        self.ask_about_epic_game(app_name, question);
     }
 
     /// Put a question about one Epic game on screen: whether to install it,
@@ -28291,7 +28376,7 @@ impl Shell {
                     .heroic
                     .cover_of(&ended.app_name)
                     .map(str::to_string)
-                    .unwrap_or_else(|| heroic::epic_mark().to_string());
+                    .unwrap_or_else(|| self.launcher_mark(&ended.app_name));
                 if self.notifications.announce(
                     &ended.title,
                     crate::i18n::text("epic-files-checked"),
@@ -28317,7 +28402,7 @@ impl Shell {
                 .heroic
                 .cover_of(&ended.app_name)
                 .map(str::to_string)
-                .unwrap_or_else(|| heroic::epic_mark().to_string());
+                .unwrap_or_else(|| self.launcher_mark(&ended.app_name));
             if self.notifications.announce(
                 &ended.title,
                 crate::i18n::text("shell-the-download-has-finished"),
@@ -28366,7 +28451,7 @@ impl Shell {
                 .heroic
                 .cover_of(&ended.app_name)
                 .map(str::to_string)
-                .unwrap_or_else(|| heroic::epic_mark().to_string());
+                .unwrap_or_else(|| self.launcher_mark(&ended.app_name));
             if self.notifications.announce(
                 &ended.title,
                 crate::i18n::text("shell-has-been-removed"),
