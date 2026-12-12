@@ -8195,6 +8195,7 @@ impl Shell {
                     legend,
                     guide_legend,
                     &self.guide,
+                    &guide_cards,
                     sized(panel.home_linear),
                     width as f32,
                     height as f32,

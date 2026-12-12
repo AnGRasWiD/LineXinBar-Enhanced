@@ -5778,12 +5778,6 @@ pub fn build_guide(view: GuideView, width: f32, height: f32) -> Scene {
     // column's foot instead — see [`guide_legend_line`].
     if let Some(legend) = view.legend {
         let from = (quads.len(), texts.len());
-        let line = guide_legend_line(view.guide, width, height);
-        // Where the display is wide enough the row stands on the very line the
-        // start screen's does, so it takes over from it at full strength and
-        // the two read as one row that never went away; where the column
-        // carries it, it rides in with the column.
-        let legend_ink = (age / GUIDE_SLIDE).clamp(0.0, 1.0);
         let hints = guide_hints(
             legend.pad,
             legend.options,
@@ -5797,6 +5791,16 @@ pub fn build_guide(view: GuideView, width: f32, height: f32) -> Scene {
             gap: START_HINT_GAP * scale,
             step: START_HINT_STEP * scale,
         };
+        // Measured before the line, because the line has to know where the
+        // words will actually run before it can tell whether a window card
+        // stands in their way. See [`guide_legend_line`].
+        let ink = legend_ink(&hints, &size);
+        let line = guide_legend_line(view.guide, width, height, view.cards, ink);
+        // Where the display is wide enough the row stands on the very line the
+        // start screen's does, so it takes over from it at full strength and
+        // the two read as one row that never went away; where the column
+        // carries it, it rides in with the column.
+        let legend_ink = (age / GUIDE_SLIDE).clamp(0.0, 1.0);
         let (hints, size) = match line.room {
             Some(room) => legend_that_fits_keeping_the_way_out(hints, &size, room),
             None => (hints, size),
@@ -12923,7 +12927,10 @@ fn legend_row(
                 max_width: sep,
                 align: TextAlign::Center,
                 clip: None,
-                halo: 0.0,
+                // The shade fades with the words it stands behind, or a legend
+                // still arriving would be a ring of dark letters on the
+                // wallpaper. See [`LEGEND_HALO`].
+                halo: LEGEND_HALO * label_ink[3],
                 lines: 1,
                 cut: Cut::Tail,
                 mono: false,
@@ -12961,7 +12968,10 @@ fn legend_row(
             // the word ends where it is told to whatever it really measures.
             align: TextAlign::Right,
             clip: None,
-            halo: 0.0,
+            // The shade fades with the words it stands behind, or a legend
+            // still arriving would be a ring of dark letters on the wallpaper.
+            // See [`LEGEND_HALO`].
+            halo: LEGEND_HALO * label_ink[3],
             lines: 1,
             cut: Cut::Tail,
             mono: false,
@@ -12983,6 +12993,18 @@ const START_HINT_GLYPH: f32 = PICKER_HINT_GLYPH;
 const START_HINT_LABEL: f32 = PICKER_HINT_LABEL;
 const START_HINT_GAP: f32 = PICKER_HINT_GAP;
 const START_HINT_STEP: f32 = PICKER_HINT_STEP;
+
+/// How dark a shade the legend's words carry, as a share of their own size.
+///
+/// The legend is the one row in the shell written over *whatever happens to be
+/// there*: the wallpaper under the start screen, and over the guide the game
+/// the user is leaving — the corner of a window card, or a game's own bright
+/// picture. Over the white test card a plain word washed out to nothing, which
+/// is what the halo is for; see [`crate::gpu`]'s note on halos, and
+/// [`TOAST_HALO`], which is here for the same reason. Under a half, because
+/// this row is small and a heavier ring would read as a sticker; the shadow
+/// only has to bring the field behind the letters down.
+const LEGEND_HALO: f32 = 0.5;
 
 /// What the start screen's buttons do, read left to right.
 ///
@@ -15302,6 +15324,7 @@ pub fn build_legend(
     start: Option<Legend>,
     menu: Option<Legend>,
     guide: &Guide,
+    cards: &[Card],
     flight: f32,
     width: f32,
     height: f32,
@@ -15347,7 +15370,6 @@ pub fn build_legend(
         .unwrap_or_default();
     let to = menu
         .map(|legend| {
-            let line = guide_legend_line(guide, width, height);
             let hints = guide_hints(
             legend.pad,
             legend.options,
@@ -15355,6 +15377,11 @@ pub fn build_legend(
             legend.floating,
             legend.search_can_start,
         );
+            // Measured before the line, as in [`build_guide`]: the line has to
+            // know where the words run before it can tell whether a window card
+            // stands in their way.
+            let ink = legend_ink(&hints, &base);
+            let line = guide_legend_line(guide, width, height, cards, ink);
             let (hints, size) = match line.room {
                 Some(room) => legend_that_fits_keeping_the_way_out(hints, &base, room),
                 None => (hints, size_of(&base)),
@@ -15417,6 +15444,28 @@ pub fn build_legend(
     Scene { quads, texts }
 }
 
+/// The top of a window card standing under the legend's row, where one is.
+///
+/// The legend is written on the wallpaper or on a game — the two things this
+/// corner holds — and a window card is neither: over the white test card the
+/// words washed out to nothing. So the row climbs over the card exactly as it
+/// climbs over a download card, and for the same reason. `row` is the extent
+/// the words may run over, left to right. See [`guide_legend_line`].
+fn cards_under_the_row(cards: &[Card], row: (f32, f32), line: f32) -> Option<f32> {
+    let (left, right) = row;
+    let mut top: Option<f32> = None;
+    for card in cards {
+        let [x, y, w, h] = card.rect;
+        // The card has to *stand on* the line the words are written on — a card
+        // that ends above it is not in their way, however far it reaches across.
+        if w <= 0.0 || h <= 0.0 || line < y || line > y + h || x + w <= left || x >= right {
+            continue;
+        }
+        top = Some(top.map_or(y, |had| had.min(y)));
+    }
+    top
+}
+
 /// Where the guide's button legend is written: the right-hand end of its row,
 /// the line it is centred on, and how far left it may run where something
 /// stands beside it.
@@ -15432,7 +15481,8 @@ struct LegendLine {
 ///
 /// In the display's bottom-right corner, on the start screen's own line —
 /// climbing over whichever of the corner's cards reaches highest, the download
-/// alone or an update standing on top of it. See [`corner_cards`].
+/// alone or an update standing on top of it, and over a window card standing
+/// there too (see [`cards_reaching_the_corner`]). See [`corner_cards`].
 ///
 /// **A display too narrow for the column and the cards side by side has the
 /// column standing in that corner**, and a row written there ran across the
@@ -15445,7 +15495,13 @@ struct LegendLine {
 /// it can never be caught somewhere the column is not. The corner's cards stand
 /// above that last line on such a display, so nothing climbs — see
 /// [`corner_foot`].
-fn guide_legend_line(guide: &Guide, width: f32, height: f32) -> LegendLine {
+fn guide_legend_line(
+    guide: &Guide,
+    width: f32,
+    height: f32,
+    cards: &[Card],
+    row_ink: f32,
+) -> LegendLine {
     let scale = guide_scale(height);
     let corner = width - CORNER_INSET * scale;
     let settled = height - corner_line(scale);
@@ -15455,9 +15511,16 @@ fn guide_legend_line(guide: &Guide, width: f32, height: f32) -> LegendLine {
         let above_the_card = height
             - (ARRIVING_INSET + taken + GUIDE_MARGIN) * scale
             - START_HINT_GLYPH * scale * 0.5;
+        // The download card's climb rides its own arrival; a window card's does
+        // not, because the card is simply there or not. See
+        // [`cards_under_the_row`].
+        let mut middle = lerp(settled, above_the_card.min(settled), arrival);
+        if let Some(top) = cards_under_the_row(cards, (corner - row_ink, corner), settled) {
+            middle = middle.min(top - GUIDE_MARGIN * scale - START_HINT_GLYPH * scale * 0.5);
+        }
         return LegendLine {
             right: corner,
-            middle: lerp(settled, above_the_card.min(settled), arrival),
+            middle,
             room: None,
         };
     }
@@ -15476,6 +15539,17 @@ fn guide_legend_line(guide: &Guide, width: f32, height: f32) -> LegendLine {
 
     let right = lerp(foot, corner, slid);
     let left = lerp(beside_power, past_the_column, slid);
+    // A window card standing under this row takes it up over the card, on the
+    // same slide that carries the row across: the legend is written on the
+    // wallpaper or on a game, and a card's own picture is neither. See
+    // [`cards_under_the_row`], which is that card, and the note above, which is
+    // why the row moves rather than going away.
+    let settled = match cards_under_the_row(cards, ((right - row_ink).max(left), right), settled) {
+        Some(top) => {
+            settled.min(top - GUIDE_MARGIN * scale - START_HINT_GLYPH * scale * 0.5)
+        }
+        None => settled,
+    };
     LegendLine {
         right,
         middle: lerp(power_y + power_h * 0.5, settled, slid),
@@ -25708,7 +25782,7 @@ mod tests {
                     guide.open();
                     guide.backdate_open(2.0);
                     guide.animate_pan(slid, 0.0);
-                    let line = guide_legend_line(&guide, width, height);
+                    let line = guide_legend_line(&guide, width, height, &[], 0.0);
                     let room = line.room.expect("a narrow display's row is measured");
                     // The most the row can ever carry: everything offered at once.
                     let hints = guide_hints(true, true, true, Floating::Offered, true);
@@ -25971,6 +26045,93 @@ mod tests {
             lifted + glyph * 0.5 <= rect[1] - GUIDE_MARGIN * scale + 0.01,
             "the row still runs into the card"
         );
+    }
+
+    /// A window card standing under the row takes it up over the card, exactly
+    /// as a download card does: a game's own picture is not something white
+    /// words can be read on, and the legend is the one row in the shell written
+    /// over whatever happens to be there.
+    #[test]
+    fn the_guides_legend_steps_up_out_of_a_window_cards_way() {
+        let height = 1080.0;
+        let mut guide = Guide::default();
+        guide.open();
+        guide.backdate_open(1.0);
+        let legend = Legend {
+            search_can_start: false,
+            options: true,
+            friends: true,
+            pad: true,
+            floating: Floating::None,
+            search: Searching::No,
+        };
+        let line = |scene: &Scene| {
+            scene
+                .texts
+                .iter()
+                .find(|text| text.content == "Select")
+                .expect("the legend")
+                .y
+        };
+
+        // Nothing under it: the corner's own line.
+        let settled = line(&guide_scene_legend(&guide, &[], legend));
+
+        // A window card standing where the row is written lifts it, clear of
+        // the card by the legend's own half-height and the guide's margin.
+        let mut over = vec![card("Celeste")];
+        over[0].rect = [1200.0, 700.0, 700.0, 380.0];
+        let lifted = line(&guide_scene_legend(&guide, &over, legend));
+        assert!(
+            lifted < settled - 1.0,
+            "the row did not climb the card: {lifted} against {settled}"
+        );
+        let scale = guide_scale(height);
+        let glyph = START_HINT_GLYPH * scale;
+        assert!(
+            lifted + glyph * 0.5 <= over[0].rect[1] - GUIDE_MARGIN * scale + 0.01,
+            "the row still runs into the card"
+        );
+
+        // And a card nowhere near the row leaves it alone.
+        let mut away = vec![card("Celeste")];
+        away[0].rect = [40.0, 700.0, 300.0, 380.0];
+        assert_eq!(line(&guide_scene_legend(&guide, &away, legend)), settled);
+    }
+
+    /// The legend's shade fades with its own words. A row still arriving is
+    /// written in the same ink as everything else, and a halo that stayed at
+    /// full strength would be a ring of dark letters on the wallpaper before
+    /// the rest of the shell was there.
+    #[test]
+    fn a_legend_still_arriving_carries_no_shade() {
+        let mut quads = Vec::new();
+        let mut texts = Vec::new();
+        let size = LegendSize {
+            glyph: 20.0,
+            label: 14.0,
+            gap: 6.0,
+            step: 18.0,
+        };
+        legend_row(
+            &mut quads,
+            &mut texts,
+            &[Hint {
+                label: "Select",
+                glyph: icons::PAD_SOUTH,
+            }],
+            &AllSlots,
+            200.0,
+            100.0,
+            &size,
+            [1.0, 1.0, 1.0, 0.0],
+            [1.0, 1.0, 1.0, 0.0],
+        );
+        let word = texts
+            .iter()
+            .find(|text| text.content == "Select")
+            .expect("the legend");
+        assert_eq!(word.halo, 0.0, "a shade behind a word that is not there");
     }
 
     /// Two cards in the corner are two cards the legend climbs over, and the
