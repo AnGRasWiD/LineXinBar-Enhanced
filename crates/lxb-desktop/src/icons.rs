@@ -122,6 +122,11 @@ pub const KEY_P: &str = "lxb:key-p";
 /// `/`, the key every program that searches anything opens its search with.
 /// See key-slash.svg.
 pub const KEY_SLASH: &str = "lxb:key-slash";
+/// And the key the group toggle is pressed on, drawn as the letter printed on
+/// it and with no cap, on [`KEY_P`]'s rule — the same shorthand: `u` is the
+/// initial of the games the switch is about, the ones that are *uninstalled*.
+/// See key-u.svg.
+pub const KEY_U: &str = "lxb:key-u";
 /// The two marks a number pad prints on its bottom row, drawn on the shell's
 /// own keypad rather than lettered — the key is the cap, so the mark takes the
 /// room a word would have. See backspace.svg and return.svg.
@@ -1008,7 +1013,7 @@ pub fn letter_mark(letter: char) -> Option<&'static str> {
 /// has these whatever is installed on the machine — which is what the
 /// quick-settings bars are *for* — and they are still drawings, editable in
 /// anything that opens an SVG rather than in a string literal.
-pub const BUILTIN: [(&str, &str); 166] = [
+pub const BUILTIN: [(&str, &str); 167] = [
     (VOLUME, include_str!("glyphs/volume.svg")),
     (VOLUME_MUTED, include_str!("glyphs/volume-muted.svg")),
     (BRIGHTNESS, include_str!("glyphs/brightness.svg")),
@@ -1051,6 +1056,7 @@ pub const BUILTIN: [(&str, &str); 166] = [
     (KEY_SUPER, include_str!("glyphs/key-super.svg")),
     (KEY_SHIFT, include_str!("glyphs/key-shift.svg")),
     (KEY_P, include_str!("glyphs/key-p.svg")),
+    (KEY_U, include_str!("glyphs/key-u.svg")),
     (KEY_SLASH, include_str!("glyphs/key-slash.svg")),
     (BACKSPACE, include_str!("glyphs/backspace.svg")),
     (RETURN, include_str!("glyphs/return.svg")),
@@ -2973,17 +2979,18 @@ pub(crate) mod tests {
     fn every_built_in_glyph_ships_and_draws_something() {
         assert_eq!(
             BUILTIN.len(),
-            166,
+            167,
             "a speaker, a struck-out one, a sun, a note, the three transport \
              buttons and the second face of the middle one, a stick pointer, a \
              mixer, a \
              moon, a \
              bell, seven \
-             controller buttons, both sticks pressed and the four shoulder buttons, a mouse, eight keycaps — \
+             controller buttons, both sticks pressed and the four shoulder buttons, a mouse, nine keycaps — \
              the fifth being the Shift the friends panel is raised with, the \
              sixth the bare P the floating video is reached by, the seventh the \
-             F10 the menu is raised with on a keyboard and the eighth the slash \
-             the bar is searched with — and the two bare marks the keypad's own \
+             F10 the menu is raised with on a keyboard, the eighth the slash \
+             the bar is searched with and the ninth the bare U the group switch \
+             is pressed on — and the two bare marks the keypad's own \
              bottom row carries, the backspace arrow and the return arrow — \
              four arrows, a \
              keyboard folding away, a power \
@@ -3132,6 +3139,7 @@ pub(crate) mod tests {
                 KEY_SUPER,
                 KEY_SHIFT,
                 KEY_P,
+                KEY_U,
                 KEY_SLASH,
                 BACKSPACE,
                 RETURN,

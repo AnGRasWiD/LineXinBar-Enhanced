@@ -77,6 +77,7 @@ passes it to a neighbour.
 | `F10`, `Menu`, right mouse button, controller `Y`/`Triangle`, and `Y` anywhere but the start screen | Open [the context menu](guide.md#the-context-menu) on what is selected |
 | `Shift`, controller `X`/`Square` — on the start screen, `Shift` let go of with nothing typed under it | Open [the friends list](steam.md#who-is-on-steam-and-talking-to-them) down the right of the screen |
 | `P`, controller right stick pressed, with the guide open | Hand the guide's directions to the [videos floating over it](settings.md#picture-in-picture), and hand them back |
+| `U`, controller left stick pressed, with the cursor inside one of the Games column's groups | Show or hide the games that are not installed under the groups they belong to; the answer is kept in `shell.toml` |
 | `Print` (with anything held), `Ctrl+Shift+3`, `Alt+Shift+3`, controller Guide/STEAM + `R1` | [Photograph](desktop-integration.md#screenshots) the display being driven |
 | Controller Guide/STEAM + Select/View | Ask [Valve's own overlay](#the-guide-button-is-the-shells-alone) to come up over the Steam game in front |
 | The volume keys, with anything held | Turn [the session](guide.md#quick-settings) up or down a step, or silence it |

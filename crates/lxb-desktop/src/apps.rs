@@ -4037,6 +4037,14 @@ impl Entry {
         }
     }
 
+    /// Whether this is a heading over a stretch of the column, and which one.
+    pub fn group(&self) -> Option<&Group> {
+        match self {
+            Entry::Group(group) => Some(group),
+            _ => None,
+        }
+    }
+
     /// Whether this is the RetroArch row itself.
     ///
     /// It carries no state to hand back — see [`Emulation`] — so this answers

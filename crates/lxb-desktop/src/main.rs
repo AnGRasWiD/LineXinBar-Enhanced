@@ -10862,6 +10862,14 @@ impl Shell {
             // that was asked for first.
             Action::Friends => self.toggle_friends(),
             _ if self.guide.is_menu() => self.on_menu_action(action),
+            // The one switch about the column under the cursor rather than
+            // about the whole screen, and placed after every guard above
+            // because it belongs to the bar: a press that arrived with a
+            // panel, a menu or the guide holding the screen has nothing of
+            // this shell's for it to be about. [`Self::group_toggle`] is
+            // asked again inside, so a press where the legend does not name
+            // the pair changes nothing.
+            Action::UninstalledInGroups => self.toggle_the_groups_uninstalled(),
             Action::Launch => {
                 // The one press a loading screen offers: Valve's client has
                 // stopped to compile the game's shaders and will start it now
@@ -36786,6 +36794,57 @@ impl Shell {
         )
     }
 
+    /// Whether the legend should offer the group switch, and the answer it is
+    /// offering: whether games that are not on the disk are listed under the
+    /// groups they belong to.
+    ///
+    /// Asked of the row the cursor is really on, so the pair in the corner and
+    /// the press cannot come to different conclusions — the rule every other
+    /// word on that row keeps. `None` where there is no group under the
+    /// cursor: the bare stretch at the top of the column, either of the two
+    /// automatic headings, every other column, and every screen that is not
+    /// the start screen at all.
+    ///
+    /// And `None` while the games that are not installed are not listed at
+    /// all — see [`crate::groups::Showing::uninstalled`] — because the switch
+    /// could then change nothing the user can see, and a legend naming a
+    /// button that does nothing is worse than naming none.
+    fn group_toggle(&self) -> Option<bool> {
+        let showing = settings::grouping();
+        if !showing.uninstalled || showing.mode == crate::groups::Mode::Classic {
+            return None;
+        }
+        let panel = self.panels.get(self.focused_panel)?;
+        if panel.cursor.depth() != 0 {
+            return None;
+        }
+        let at = self.steam_column()?;
+        if panel.cursor.selected_category != at {
+            return None;
+        }
+        let entries = panel.cursor.current_entries(&self.lattice);
+        let row = panel.cursor.selected_item().min(entries.len().saturating_sub(1));
+        let group = group_above(entries, row)?;
+        group.id.as_ref().map(|_| showing.uninstalled_in_groups)
+    }
+
+    /// Show or hide the games that are not on the disk under the groups they
+    /// belong to, and write it down — the press behind the legend's group
+    /// switch. See [`Self::group_toggle`], which is the same question the
+    /// legend is built from, so a press that arrived where the pair is not
+    /// named changes nothing.
+    fn toggle_the_groups_uninstalled(&mut self) {
+        let Some(shown) = self.group_toggle() else {
+            return;
+        };
+        let mut showing = settings::grouping();
+        showing.uninstalled_in_groups = !shown;
+        settings::remember_grouping(showing);
+        tracing::info!(shown = !shown, "the groups show something else");
+        self.shelve_games(self.steam.rows());
+        self.needs_redraw = true;
+    }
+
     /// What the start screen's legend should say this frame, or nothing where
     /// it does not belong on screen at all.
     ///
@@ -36871,6 +36930,10 @@ impl Shell {
                 Some(search) if search.typing => ui::Searching::Typing,
                 Some(_) => ui::Searching::Looking,
             },
+            // The one pair about the row under the cursor rather than about
+            // the screen. See [`Shell::group_toggle`], which is the same
+            // question the press asks, so the two cannot disagree.
+            uninstalled_in_groups: self.group_toggle(),
         })
     }
 
@@ -36946,6 +37009,9 @@ impl Shell {
             floating,
             // A search is the start screen's, and the menu is over it.
             search: ui::Searching::No,
+            // And so is a group: the menu is about a card, and the switch
+            // belongs to a row of the bar behind it.
+            uninstalled_in_groups: None,
         })
     }
 
@@ -44969,6 +45035,22 @@ fn steam_sort_rows(
     library_sort_rows(now, knows, menu::Command::SteamSortBy)
 }
 
+/// The heading over a row of the Games column, if there is one: the nearest
+/// [`apps::Entry::Group`] at or above `row`.
+///
+/// `None` for the bare stretch at the top of the column, which is the games
+/// themselves and no heading at all — and for a row past the end of the list,
+/// which the cursor's own keeping in bounds should prevent but which is no
+/// group either way.
+fn group_above(entries: &[apps::Entry], row: usize) -> Option<&apps::Group> {
+    for entry in entries.get(..=row)?.iter().rev() {
+        if let Some(group) = entry.group() {
+            return Some(group);
+        }
+    }
+    None
+}
+
 /// The Grouping list: the four arrangements, then the switches, then the way
 /// out.
 ///
@@ -50788,6 +50870,7 @@ fn parse_timed_action(raw: &str) -> Result<(f32, DebugStep), String> {
         "menu" => Action::Menu,
         "friends" => Action::Friends,
         "floating" => Action::Floating,
+        "uninstalled" => Action::UninstalledInGroups,
         "back" => Action::Back,
         "launch" => Action::Launch,
         "submit" => Action::Submit,
@@ -50940,6 +51023,11 @@ fn action_for_keysym(keysym: Keysym) -> Option<Action> {
         // that searches anything opens its search with, and the divide key on
         // a keypad for the same reason the arrows above take both.
         Keysym::slash | Keysym::KP_Divide => Some(Action::Search),
+        // And of the left stick pressed: the group switch the legend offers
+        // while the cursor is inside one of the client's groups. `u` for the
+        // games the switch is about — the ones that are *uninstalled* — the
+        // same shorthand `p` and `y` are. See [`Action::UninstalledInGroups`].
+        Keysym::u | Keysym::U => Some(Action::UninstalledInGroups),
         // The three keys with a speaker printed on them. LineXinBar holds
         // these bindings itself and forwards them, for the reason it holds the
         // guide's — a game has the keyboard, and these are the keys somebody
@@ -55941,6 +56029,91 @@ mod input_tests {
         // And it is a letter while something is being typed into, like every
         // other letter that doubles as a button.
         assert!(key_repeats(Keysym::p, true));
+    }
+
+    /// And the group switch on the same terms: `U` is the left stick pressed —
+    /// the initial of the games the switch is about — a press rather than a
+    /// rate, and a letter while something is being typed into.
+    #[test]
+    fn the_keyboard_reaches_the_group_switch() {
+        for keysym in [Keysym::u, Keysym::U] {
+            assert_eq!(
+                action_for_keysym(keysym),
+                Some(Action::UninstalledInGroups)
+            );
+            assert!(!key_repeats(keysym, false));
+        }
+        assert!(key_repeats(Keysym::u, true));
+    }
+
+    /// The heading the group switch is about: the nearest one at or above the
+    /// row the cursor is on, and only where it is one of the client's own
+    /// groups.
+    ///
+    /// The two automatic headings are headings but not groups — see
+    /// [`apps::Group::id`] — so the switch is not offered under them: there is
+    /// nothing in "Not installed" that a switch about *groups* could show.
+    #[test]
+    fn the_group_switch_knows_which_heading_it_is_under() {
+        let a_game = |installed| {
+            apps::Entry::Game(apps::Game {
+                ways: 1,
+                shortcut: false,
+                progress: None,
+                app_id: 7,
+                name: "Fixture".to_string(),
+                note: String::new(),
+                installed,
+                updating: false,
+                steam_client: true,
+                standing: match installed {
+                    true => lxb_steam::library::Standing::Ready,
+                    false => lxb_steam::library::Standing::NotInstalled,
+                },
+                stuck: false,
+                waiting_for_steam: false,
+            })
+        };
+        let heading = |id: Option<&str>| {
+            apps::Entry::Group(apps::Group {
+                title: id.unwrap_or("automatic").to_string(),
+                note: String::new(),
+                id: id.map(str::to_string),
+                cover: Vec::new(),
+                depth: 1,
+            })
+        };
+        let entries = vec![
+            // The bare stretch at the top: games and no heading over them.
+            a_game(true),
+            heading(Some("c1")),
+            a_game(true),
+            a_game(false),
+            heading(None),
+            a_game(false),
+        ];
+        assert_eq!(
+            group_above(&entries, 0),
+            None,
+            "no heading over the bare stretch"
+        );
+        for row in [1, 2, 3] {
+            assert_eq!(
+                group_above(&entries, row).and_then(|group| group.id.as_deref()),
+                Some("c1"),
+                "the client's own group is over row {row}"
+            );
+        }
+        // The second heading is one the shell owns, and it is the nearer one.
+        for row in [4, 5] {
+            assert_eq!(
+                group_above(&entries, row).and_then(|group| group.id.as_deref()),
+                None,
+                "an automatic heading is not a group to switch"
+            );
+        }
+        assert_eq!(group_above(&entries, 99), None, "past the end is no group");
+        assert_eq!(group_above(&[], 0), None);
     }
 
     /// One press of a direction places a window to the pixel; the key held down

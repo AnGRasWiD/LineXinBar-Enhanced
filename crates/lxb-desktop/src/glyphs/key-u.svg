@@ -1,0 +1,18 @@
+<!--
+  The U key, as the key is labelled.
+
+  Stroked rather than filled, with no cap round it, on key-p.svg's rule: at the
+  size a hint is drawn a body round a mark only takes room from it. It is the
+  initial of what the press is about — the games that are *uninstalled* — the
+  same shorthand `p` is for the floating video and `y` is for the button the
+  menu is printed on. See `action_for_keysym`.
+
+  lxb:shape — the material is computed from this outline. See
+  category-games.svg, which is where it is explained.
+-->
+
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <path fill="none" stroke="#fff" stroke-width="1.7"
+        stroke-linecap="round" stroke-linejoin="round"
+        d="M8.2 4.6v9.4a3.8 3.8 0 0 0 7.6 0V4.6"/>
+</svg>

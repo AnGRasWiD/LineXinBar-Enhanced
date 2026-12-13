@@ -1570,6 +1570,9 @@ const PAD_ACTIONS: &[(Buttons, Action)] = &[
     // The right stick pressed, which is the videos floating over the guide. See
     // [`Action::Floating`].
     (Buttons::R3, Action::Floating),
+    // And the left one, which is the group switch the legend offers inside a
+    // group. See [`Action::UninstalledInGroups`].
+    (Buttons::L3, Action::UninstalledInGroups),
 ];
 
 /// What one frame of the Steam Controller is worth to the shell.
@@ -2077,9 +2080,10 @@ mod evdev {
     /// The shoulder bumpers, L1 and R1.
     pub const BTN_TL: u32 = key(0x136);
     pub const BTN_TR: u32 = key(0x137);
-    /// The right stick pressed, R3 — the videos floating over the guide. The
-    /// left one is not here because it means nothing to this shell: L3 is the
-    /// application's, whatever the application is.
+    /// The left stick pressed, L3 — the group switch the legend offers inside
+    /// a group. See [`Action::UninstalledInGroups`].
+    pub const BTN_THUMBL: u32 = key(0x13d);
+    /// The right stick pressed, R3 — the videos floating over the guide.
     pub const BTN_THUMBR: u32 = key(0x13e);
 
     /// Pads that present as a plain joystick rather than a gamepad number
@@ -2146,6 +2150,12 @@ fn action_for_button(button: Button, code: u32, layout: Layout) -> Option<Action
         // [`Action::Floating`]. Nothing the pointer wants — its own two
         // buttons are the triggers, which reach nothing in the shell at all.
         Button::RightThumb => return Some(Action::Floating),
+        // And the left one: the group switch the legend offers while the
+        // cursor is inside one of the client's groups — see
+        // [`Action::UninstalledInGroups`]. The one control on a pad this
+        // shell never gave a meaning to, which is why it is the one the
+        // switch was given.
+        Button::LeftThumb => return Some(Action::UninstalledInGroups),
         Button::Unknown => {}
         _ => return None,
     }
@@ -2158,6 +2168,7 @@ fn action_for_button(button: Button, code: u32, layout: Layout) -> Option<Action
         evdev::BTN_TL => Some(Action::PrevScreen),
         evdev::BTN_TR => Some(Action::NextScreen),
         evdev::BTN_THUMBR => Some(Action::Floating),
+        evdev::BTN_THUMBL => Some(Action::UninstalledInGroups),
         _ => None,
     }
 }
@@ -2870,8 +2881,9 @@ mod tests {
         );
 
         // And on the pad read from its own report, the same: the stick presses
-        // are the floating video's and the triggers are not buttons at all.
-        assert_eq!(pad_action(Buttons::L3), None);
+        // are the floating video's and the group switch's, and the triggers are
+        // not buttons at all.
+        assert_eq!(pad_action(Buttons::L3), Some(Action::UninstalledInGroups));
         assert_eq!(pad_action(Buttons::R3), Some(Action::Floating));
     }
 
@@ -3234,11 +3246,12 @@ mod tests {
     fn the_pads_chord_halves_are_not_table_rows() {
         assert_eq!(pad_action(Buttons::X), None);
         assert_eq!(pad_action(Buttons::VIEW), None);
-        // Nor does the left stick press, which means nothing to this shell at
-        // all. The right one is the videos floating over the guide, and is the
-        // same button on this pad as on every other, which is the whole of why
-        // it is asserted here too.
-        assert_eq!(pad_action(Buttons::L3), None);
+        // The stick presses are the two the shell gave meanings to and no
+        // face button has: the left one is the group switch — see
+        // [`Action::UninstalledInGroups`] — and the right one is the videos
+        // floating over the guide, the same button on this pad as on every
+        // other, which is the whole of why it is asserted here too.
+        assert_eq!(pad_action(Buttons::L3), Some(Action::UninstalledInGroups));
         assert_eq!(pad_action(Buttons::R3), Some(Action::Floating));
     }
 

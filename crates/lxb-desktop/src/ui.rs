@@ -2619,6 +2619,7 @@ pub fn build(
             legend.friends,
             legend.search,
             legend.search_can_start,
+            legend.uninstalled_in_groups,
         );
         let (hints, size) = legend_that_fits_keeping_the_way_out(
             hints,
@@ -13024,7 +13025,13 @@ const LEGEND_HALO: f32 = 0.5;
 /// **Guide never does.** It is the one press that works from everywhere in this
 /// session, including out of an application that has taken the whole screen,
 /// and a legend that dropped it on some rows would be hiding the way out.
-fn start_hints(pad: bool, options: bool, friends: bool, search: bool) -> Vec<Hint> {
+fn start_hints(
+    pad: bool,
+    options: bool,
+    friends: bool,
+    search: bool,
+    uninstalled_in_groups: Option<bool>,
+) -> Vec<Hint> {
     let one = |label, on_a_pad, otherwise| Hint {
         label,
         glyph: if pad { on_a_pad } else { otherwise },
@@ -13072,6 +13079,23 @@ fn start_hints(pad: bool, options: bool, friends: bool, search: bool) -> Vec<Hin
             icons::KEY_SLASH,
         ));
     }
+    // The one switch that belongs to the row under the cursor rather than to
+    // the screen: while the cursor is inside one of the client's groups, the
+    // legend offers the answer to "what else is in this group" — the games
+    // that are not on the disk, which the same column can show and hide
+    // without walking to the menu. Named for what the press will do, as every
+    // pair is, and placed right before the way out so that a row too narrow
+    // for everything gives this pair up first.
+    if let Some(shown) = uninstalled_in_groups {
+        hints.push(one(
+            crate::i18n::text(match shown {
+                true => "shell-hide-uninstalled",
+                false => "shell-show-uninstalled",
+            }),
+            icons::PAD_STICK_LEFT,
+            icons::KEY_U,
+        ));
+    }
     // The button in the middle of the pad, and on a keyboard the one this shell
     // is reached by — see `action_for_keysym`, and the compositor's own
     // binding, which is what holds `Super` back from whatever is running.
@@ -13103,6 +13127,7 @@ fn searching_hints(
     friends: bool,
     search: Searching,
     can_search: bool,
+    uninstalled_in_groups: Option<bool>,
 ) -> Vec<Hint> {
     let one = |label, on_a_pad, otherwise| Hint {
         label,
@@ -13114,7 +13139,11 @@ fn searching_hints(
         icons::KEY_ESCAPE,
     );
     match search {
-        Searching::No => start_hints(pad, options, friends, can_search),
+        // The group switch is only ever offered here: a search flattens the
+        // column — what was asked for is what was found — so there is no group
+        // for a switch to be about, and both of the other two arms are states
+        // of a search.
+        Searching::No => start_hints(pad, options, friends, can_search, uninstalled_in_groups),
         Searching::Typing => vec![
             one(
                 crate::i18n::text("shell-done"),
@@ -13129,7 +13158,7 @@ fn searching_hints(
             ),
         ],
         Searching::Looking => {
-            let mut hints = start_hints(pad, options, friends, can_search);
+            let mut hints = start_hints(pad, options, friends, can_search, None);
             let guide = hints.len().saturating_sub(1);
             hints.insert(guide, cancel);
             hints
@@ -13326,6 +13355,16 @@ pub struct Legend {
     /// Where a search of the whole bar stands, which changes what two of the
     /// buttons are for. Always [`Searching::No`] in the guide.
     pub search: Searching,
+    /// The switch offered while the cursor is inside one of the client's
+    /// groups: `Some` with the answer in force — whether games that are not on
+    /// the disk are listed under the groups they belong to — and `None` where
+    /// there is no group under the cursor to switch.
+    ///
+    /// The same rule every other field keeps: a button that would change
+    /// nothing on this screen is not named. See `Shell::group_toggle`, which
+    /// answers it of the row the cursor is really on, so the row and the press
+    /// cannot disagree.
+    pub uninstalled_in_groups: Option<bool>,
 }
 
 /// Where the start screen's search of the whole bar stands, as far as the
@@ -15354,6 +15393,7 @@ pub fn build_legend(
             legend.friends,
             legend.search,
             legend.search_can_start,
+            legend.uninstalled_in_groups,
         );
             let (hints, size) = legend_that_fits_keeping_the_way_out(
                 hints,
@@ -20823,14 +20863,15 @@ mod tests {
     /// [`the_legend_names_whichever_control_is_in_hand`].
     #[test]
     fn the_start_legend_names_whichever_control_is_in_hand() {
-        let glyphs = |pad, options, friends, search| -> Vec<&'static str> {
-            start_hints(pad, options, friends, search)
-                .iter()
-                .map(|hint| hint.glyph)
-                .collect()
-        };
+        let glyphs =
+            |pad, options, friends, search, uninstalled| -> Vec<&'static str> {
+                start_hints(pad, options, friends, search, uninstalled)
+                    .iter()
+                    .map(|hint| hint.glyph)
+                    .collect()
+            };
         assert_eq!(
-            glyphs(true, true, true, true),
+            glyphs(true, true, true, true, None),
             [
                 icons::PAD_SOUTH,
                 icons::PAD_NORTH,
@@ -20841,7 +20882,7 @@ mod tests {
             "Accept, the menu button, the friends button, the search and the one in the middle"
         );
         assert_eq!(
-            glyphs(false, true, true, true),
+            glyphs(false, true, true, true, None),
             [
                 icons::KEY_ENTER,
                 // The one place this legend leaves the keyboard, exactly as the
@@ -20853,48 +20894,96 @@ mod tests {
                 icons::KEY_SUPER
             ]
         );
-        let words = |options, friends, search| -> Vec<&'static str> {
-            start_hints(true, options, friends, search)
+        // The group switch, which is the one pair that comes and goes with the
+        // *row* the cursor is on rather than with the screen. The stick press
+        // is the one control this shell never gave a meaning to, and `u` is
+        // the initial of the games the switch is about.
+        assert_eq!(
+            glyphs(true, true, true, true, Some(false)),
+            [
+                icons::PAD_SOUTH,
+                icons::PAD_NORTH,
+                icons::PAD_WEST,
+                icons::PAD_SELECT,
+                icons::PAD_STICK_LEFT,
+                icons::PAD_GUIDE
+            ]
+        );
+        assert_eq!(
+            glyphs(false, true, true, true, Some(true)),
+            [
+                icons::KEY_ENTER,
+                icons::MOUSE_RIGHT,
+                icons::KEY_SHIFT,
+                icons::KEY_SLASH,
+                icons::KEY_U,
+                icons::KEY_SUPER
+            ]
+        );
+        let words = |options, friends, search, uninstalled| -> Vec<&'static str> {
+            start_hints(true, options, friends, search, uninstalled)
                 .iter()
                 .map(|hint| hint.label)
                 .collect()
         };
         assert_eq!(
-            words(true, true, true),
+            words(true, true, true, None),
             ["Select", "Options", "Friends", "Search", "Guide"]
         );
         assert_eq!(
-            start_hints(false, true, true, true)
+            start_hints(false, true, true, true, None)
                 .iter()
                 .map(|hint| hint.label)
                 .collect::<Vec<_>>(),
-            words(true, true, true),
+            words(true, true, true, None),
             "the same acts, whichever control they are pressed on"
         );
         // A row with nothing to raise does not offer the button. The file
         // panel's own rule: a legend naming one that does nothing is worse than
         // naming none.
-        assert_eq!(words(false, true, true), ["Select", "Friends", "Search", "Guide"]);
+        assert_eq!(
+            words(false, true, true, None),
+            ["Select", "Friends", "Search", "Guide"]
+        );
         // The same rule about Steam: with nobody signed in there is no friends
         // list for the button to raise, so the word is not there.
-        assert_eq!(words(true, false, true), ["Select", "Options", "Search", "Guide"]);
-        assert_eq!(words(false, false, true), ["Select", "Search", "Guide"]);
+        assert_eq!(
+            words(true, false, true, None),
+            ["Select", "Options", "Search", "Guide"]
+        );
+        assert_eq!(words(false, false, true, None), ["Select", "Search", "Guide"]);
         // And about the search: where the bar cannot be searched — over an
         // application, with a panel holding the keys — the word is not there
         // either.
-        assert_eq!(words(true, true, false), ["Select", "Options", "Friends", "Guide"]);
+        assert_eq!(
+            words(true, true, false, None),
+            ["Select", "Options", "Friends", "Guide"]
+        );
+        // And the switch is named for what the press will do, never for the
+        // state it is in: the pair says "Show" while the games are hidden and
+        // "Hide" while they are on screen.
+        assert_eq!(
+            words(true, true, true, Some(false)),
+            ["Select", "Options", "Friends", "Search", "Show uninstalled", "Guide"]
+        );
+        assert_eq!(
+            words(true, true, true, Some(true)),
+            ["Select", "Options", "Friends", "Search", "Hide uninstalled", "Guide"]
+        );
         // And the way out is on it whatever the row is. It is the one press
         // that works from everywhere in this session, and a legend that dropped
         // it on some rows would be hiding the way back.
         for options in [true, false] {
             for friends in [true, false] {
                 for search in [true, false] {
-                    assert!(
-                        start_hints(true, options, friends, search)
-                            .iter()
-                            .any(|hint| hint.label == "Guide"),
-                        "the guide is always offered"
-                    );
+                    for uninstalled in [None, Some(false), Some(true)] {
+                        assert!(
+                            start_hints(true, options, friends, search, uninstalled)
+                                .iter()
+                                .any(|hint| hint.label == "Guide"),
+                            "the guide is always offered"
+                        );
+                    }
                 }
             }
         }
@@ -20934,6 +21023,7 @@ mod tests {
             pad: true,
             floating: Floating::None,
             search: Searching::No,
+            uninstalled_in_groups: None,
         }));
         let word = |content: &str| {
             scene
@@ -21010,6 +21100,7 @@ mod tests {
                     pad: true,
                     floating: Floating::None,
                     search: Searching::Looking,
+                    uninstalled_in_groups: None,
                 }),
             )
         };
@@ -25152,6 +25243,7 @@ mod tests {
                 pad: true,
                 floating: Floating::None,
                 search: Searching::No,
+                uninstalled_in_groups: None,
             },
         );
         let word = |content: &str| {
@@ -25832,6 +25924,7 @@ mod tests {
             pad: true,
             floating: Floating::None,
             search: Searching::No,
+            uninstalled_in_groups: None,
         };
         let scene = guide_scene_on(&guide, &[], Some(legend), width, height);
         let [panel_x, _, panel_w, _] = sidebar_panel_rect(width, height);
@@ -25946,6 +26039,7 @@ mod tests {
             pad: true,
             floating: Floating::Directions,
             search: Searching::No,
+            uninstalled_in_groups: None,
         };
         let scene = |elsewhere| {
             guide_scene_with(
@@ -26006,6 +26100,7 @@ mod tests {
             pad: true,
             floating: Floating::None,
             search: Searching::No,
+            uninstalled_in_groups: None,
         };
 
         let line = |scene: &Scene| {
@@ -26064,6 +26159,7 @@ mod tests {
             pad: true,
             floating: Floating::None,
             search: Searching::No,
+            uninstalled_in_groups: None,
         };
         let line = |scene: &Scene| {
             scene
@@ -26150,6 +26246,7 @@ mod tests {
             pad: true,
             floating: Floating::None,
             search: Searching::No,
+            uninstalled_in_groups: None,
         };
         let line = |guide: &Guide| {
             guide_scene_legend(guide, &cards, legend)
@@ -34869,7 +34966,7 @@ mod tests {
     #[test]
     fn the_legend_says_how_a_search_is_kept_and_given_up() {
         let words = |search| -> Vec<&'static str> {
-            searching_hints(true, true, true, search, true)
+            searching_hints(true, true, true, search, true, None)
                 .iter()
                 .map(|hint| hint.label)
                 .collect()
@@ -34887,7 +34984,7 @@ mod tests {
             ["Select", "Options", "Friends", "Search", "Cancel", "Guide"]
         );
         let glyphs = |pad| -> Vec<&'static str> {
-            searching_hints(pad, false, false, Searching::Typing, true)
+            searching_hints(pad, false, false, Searching::Typing, true, None)
                 .iter()
                 .map(|hint| hint.glyph)
                 .collect()

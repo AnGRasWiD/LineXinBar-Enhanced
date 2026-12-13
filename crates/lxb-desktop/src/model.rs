@@ -302,6 +302,20 @@ pub enum Action {
     /// with no overlay up is a window the user is deliberately not being offered
     /// anything to do to.
     Floating,
+    /// Show or hide the games that are not on the disk under the groups they
+    /// belong to — the switch the legend offers while the cursor is inside a
+    /// group, and the one answer [`crate::groups::Showing::uninstalled_in_groups`]
+    /// keeps between sessions.
+    ///
+    /// The left stick pressed, which is the one control on a pad this shell
+    /// has never given a meaning: the right one is [`Action::Floating`] and
+    /// every face button has a job of its own on the bar. `u` on a keyboard,
+    /// the initial of the games the switch is about.
+    ///
+    /// Deliberately *not* honoured from outside: it is about the column this
+    /// shell is drawing, and a game holding the display has nothing for it to
+    /// be about.
+    UninstalledInGroups,
     /// Turn the session up or down by one step, or silence it.
     ///
     /// Honoured from outside for the same reason again, and the plainest of
