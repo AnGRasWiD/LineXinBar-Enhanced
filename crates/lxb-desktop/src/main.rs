@@ -1869,6 +1869,7 @@ fn main() -> anyhow::Result<()> {
         steam_after_the_game: None,
         group_write_after_the_close: None,
         group_name: None,
+        ui_variant_asked: false,
         steam_woken_for: None,
         steam_unwanted_since: None,
         steam_asked_to_close: None,
@@ -2174,6 +2175,7 @@ fn main() -> anyhow::Result<()> {
         // once more: a helper process on a worker thread, answering on
         // whichever frame it is done.
         if shell.startup.ready {
+            shell.ask_the_ui_variant_once();
             shell.check_launcher_installations();
             shell.sync_retroarch();
             shell.sync_heroic();
@@ -5836,6 +5838,9 @@ struct Shell {
     /// The group name being typed, where a panel is asking for one. See
     /// [`GroupName`] and [`Shell::accept_the_group_name`].
     group_name: Option<GroupName>,
+    /// Whether the first run's question has been put up this session. See
+    /// [`Shell::ask_the_ui_variant_once`].
+    ui_variant_asked: bool,
     /// The game whose press started Valve's client, where a press did.
     ///
     /// `None` on a client this shell did not start for a press: one already
@@ -21126,6 +21131,17 @@ impl Shell {
                 self.set_group_membership(index, app_id, join)
             }
             menu::Command::SteamCloseForGroups => self.close_for_the_groups(),
+            menu::Command::Variant(variant) => {
+                settings::apply(settings::Setting::Variant(variant));
+                self.close_dialog();
+                self.rebuild_settings();
+                // The two things a variant is: the arrangement the Steam
+                // column is listed in, and whether the machine is spared the
+                // decorations. The second is read every frame; the first is
+                // built here.
+                self.shelve_games(self.steam.rows());
+                self.needs_redraw = true;
+            }
             menu::Command::SteamGroups => self.offer_the_groups_list(),
             menu::Command::SteamNewGroup(game) => self.ask_for_a_new_group(game),
             menu::Command::SteamGroupSettings(index) => self.offer_the_group_settings(index),
@@ -24187,6 +24203,49 @@ impl Shell {
     /// the same reason: the list is Valve's client's own answer and there is
     /// nowhere else to get it, so the press may have to wait and the panel
     /// says so until it lands. See [`Shell::steam_said_the_ways`].
+    /// The one question a machine with no settings file is asked: which
+    /// interface it wants. See [`settings::Variant`] and
+    /// [`settings::first_run`].
+    ///
+    /// Once per session and once per machine: answering it writes the settings
+    /// file, and a file — even one that says nothing about the variant — is
+    /// what `first_run` reads. The bar has to be up for a panel to grow out of
+    /// anything, which is why this is asked on the first frame that can carry
+    /// one rather than before the first draw.
+    fn ask_the_ui_variant_once(&mut self) {
+        if !crate::settings::first_run() || self.ui_variant_asked {
+            return;
+        }
+        self.ui_variant_asked = true;
+        let from = self.dialog_origin();
+        self.dialog.ask(
+            from,
+            Some(icons::SETTING_APPEARANCE.to_string()),
+            vec![
+                dialog::Line::Heading(crate::i18n::text("variant-first-run-question").to_string()),
+                dialog::Line::Note(crate::i18n::text("variant-first-run-why").to_string()),
+                dialog::Line::Rule,
+            ],
+            crate::settings::Variant::CHOICES
+                .into_iter()
+                .map(|variant| {
+                    let row = menu::Entry::new(
+                        menu::Command::Variant(variant),
+                        crate::i18n::text(variant.said()),
+                    );
+                    // The recommended one wears the tick every other
+                    // recommendation in this shell wears.
+                    match variant {
+                        crate::settings::Variant::Enhanced => row.glyph(icons::CHOSEN),
+                        _ => row,
+                    }
+                })
+                .collect(),
+            0,
+        );
+        self.needs_redraw = true;
+    }
+
     /// The client's own groups, as the last look at the disk found them.
     ///
     /// Off the account's own file — see [`lxb_steam::collections`] — and empty
