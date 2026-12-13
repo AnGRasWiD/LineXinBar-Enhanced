@@ -2141,6 +2141,13 @@ mod tests {
     /// standing over six thousand rows is furniture rather than a command.
     #[test]
     fn a_folder_that_cannot_be_written_to_is_offered_no_way_to_make_one() {
+        // **Root can write anywhere**, so there is no such folder for root to
+        // be shown — and a package build runs the suite as root: the Fedora
+        // RPM's `%check` is where this was found, failing the build over a
+        // folder the builder was perfectly entitled to write to.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
         let found = shown(Path::new("/usr/lib"));
         assert!(
             !found.rows.iter().any(|row| row.make().is_some()),

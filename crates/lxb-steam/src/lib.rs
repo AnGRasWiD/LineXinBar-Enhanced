@@ -7022,6 +7022,15 @@ mod tests {
                 .any(|event| matches!(event, Event::Reach(Reach::Restoring))),
             "nothing said Steam was still being reached for"
         );
+        // **Only where there is a client to reach for**, which is what
+        // `restore` checks before it dates the memory — and a package build
+        // runs the suite in a container with no Steam on it at all: the
+        // Fedora RPM's `%check` is where this was found. What the test is
+        // about — the account announced before anything is asked of Steam —
+        // is asserted above and holds either way.
+        if client::Where::find().is_none() {
+            return;
+        }
         assert!(
             said.iter()
                 .any(|event| matches!(event, Event::LibraryAsOf(Some(_)))),
