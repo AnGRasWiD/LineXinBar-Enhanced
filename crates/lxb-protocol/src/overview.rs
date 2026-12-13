@@ -63,7 +63,20 @@ const GAP: f64 = 0.09;
 /// card — the compositor the window, the shell the frame and title — so
 /// sharing the rate, and [`spring`] itself, is what keeps them travelling
 /// together.
-pub const CARD_SPRING: f64 = 19.0;
+/// How stiff a card's spring is as the row glides between slots.
+///
+/// It was 19, and 19 is not much of a glide: most of a step from one card to
+/// the next is covered in the first frame or two at sixty a second, before the
+/// eye has anything to follow — the card is here, then it is there. Fifteen
+/// puts the visible part of the settle at about a third of a second, which
+/// reads as the row moving rather than as the row having moved, and keeps the
+/// whole tail (what [`GLIDE_AT_REST`] waits for before the shell may stop
+/// drawing) inside the half second [`crate::menu`]'s own glides are held to.
+/// Shared by both sides of the protocol for the same reason as [`FLIGHT`]: the
+/// compositor glides the cards while the shell glides the ball and the start
+/// screen's own miniature beside them, and they only travel together if it is
+/// one number.
+pub const CARD_SPRING: f64 = 15.0;
 
 /// The longest one step of [`spring`] is taken for, in seconds. Longer than this
 /// is a stall, or a resume from sleep, and is not replayed.

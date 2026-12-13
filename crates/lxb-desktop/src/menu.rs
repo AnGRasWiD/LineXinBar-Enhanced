@@ -1740,7 +1740,18 @@ pub const PRESS_TIME: f32 = 0.16;
 
 /// How stiff the spring the highlight glides on is, in radians per second.
 /// The guide's, so the two surfaces feel related.
-pub const HIGHLIGHT_EASE_RATE: f32 = 21.0;
+/// How stiff the highlight's spring is as it glides down the column, from one
+/// row to the next.
+///
+/// It was 21, which at sixty a second moved the chip most of the way on the
+/// first frame: a row below the one pressed was read as the highlight having
+/// jumped rather than as it having travelled. Fifteen settles in about a third
+/// of a second — the same pace as the overview's cards, which the friends
+/// list's own scroll borrows this for and must not drift from — and keeps the
+/// tail short enough that the shell stops drawing it well inside half a
+/// second. See `the_menu_chip_says_it_is_moving_until_it_is_there`, which is
+/// where that bound is written down.
+pub const HIGHLIGHT_EASE_RATE: f32 = 15.0;
 
 /// The menu as the shell holds it.
 ///

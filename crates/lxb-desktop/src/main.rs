@@ -9026,21 +9026,54 @@ impl Shell {
                 .chain(above.map(gpu::Underneath::Picture))
                 .collect();
 
+            // Whether the bar is carrying the whole picture on this display,
+            // which is what decides how much wallpaper the flight must paint
+            // itself. With the start screen raised over an application, the
+            // surface this scene is drawn on is the only thing on the screen —
+            // everything behind it is discarded — so the wallpaper has to be
+            // painted across the display, or the card flies over the clear
+            // colour. That was the black ring around the start screen coming
+            // home from the menu: the miniature carries no wallpaper of its
+            // own, and over an application there is no backdrop surface left
+            // visible to carry it either.
+            //
+            // Only the driven display: `paints_over_everything` lifts this
+            // surface over an application on that one and leaves the others
+            // behind theirs, where the wallpaper the flight shows through is
+            // still somebody else's to paint.
+            let carrying_the_picture =
+                focused && show_start_screen_over_app && !panel.windows.is_empty();
             let main_backdrop = if home > 0.0 {
                 Some(gpu::Backdrop {
                     blur: 0.0,
-                    window_rect: bar_rect,
+                    window_rect: if carrying_the_picture {
+                        [0.0, 0.0, width as f32, height as f32]
+                    } else {
+                        bar_rect
+                    },
                     // Squared off again as it fills the display: a fullscreen
                     // start screen has no corners to round.
-                    corner_radius: corner_radius * home,
+                    corner_radius: if carrying_the_picture {
+                        0.0
+                    } else {
+                        corner_radius * home
+                    },
                     covers,
                     cover_count: cover_count as u32,
                     cover_blur: backdrop_blur,
                     // A card that is arriving rather than flying in fades up
                     // with the rest of them, wallpaper and all.
-                    // The miniature carries no wallpaper of its own: the one
-                    // behind it is the only one on screen.
-                    fade: 0.0,
+                    //
+                    // **And over an application the flight paints it opaquely
+                    // across the display.** There the card is a hole in this
+                    // surface — a transparent window the wallpaper behind it
+                    // shows through — and with the surface lifted over the
+                    // application there is no wallpaper behind it any more, so
+                    // a flight that left this transparent flew the start
+                    // screen home over the clear colour: the black ring that
+                    // used to surround it. The whole picture is this pass's to
+                    // paint, and this is it.
+                    fade: if carrying_the_picture { 1.0 } else { 0.0 },
                     // The friends panel over the guide's cards: the cards are
                     // the compositor's, so the wallpaper the panel is to have
                     // behind it is painted back over them here rather than

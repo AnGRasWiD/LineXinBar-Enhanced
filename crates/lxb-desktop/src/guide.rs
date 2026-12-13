@@ -584,6 +584,16 @@ pub struct Guide {
     /// and it is drawn until it has: nothing on screen vanishes before its
     /// transition has ended.
     closed_at: Option<Instant>,
+    /// Whether the close skipped the wait for the outline to reach the window
+    /// card, because it was already resting on it.
+    ///
+    /// Kept apart from `closed_at` rather than folded into it — which is what
+    /// it used to be, with the clock shifted back by [`GUIDE_AIM`] — because
+    /// that also shifted the *slide's* clock: the column's glass reads its
+    /// own fraction straight off `closed_at`, so a menu closed from a card
+    /// was drawn a quarter of the way out on the frame it was put away. A
+    /// leave that starts with a jump is worse than the wait it skipped.
+    aim_skipped: bool,
     /// Eased position of the selected menu entry's chip, which slides down the
     /// column rather than jumping from row to row, and how fast it is going.
     menu_highlight: crate::menu::Glide,
@@ -1820,6 +1830,7 @@ impl Guide {
         self.elsewhere_linear = 0.0;
         self.opened_at = Some(Instant::now());
         self.closed_at = None;
+        self.aim_skipped = false;
         self.menu_highlight = crate::menu::Glide::default();
         self.rest_ball();
         // The outline starts on the window the menu was opened from.
@@ -1850,12 +1861,10 @@ impl Guide {
                 // starting to grow with it.
                 self.ball.towards([1.0, 0.0, 0.0, 0.0], 0.0);
             }
-            self.closed_at = Some(if resting {
-                now.checked_sub(std::time::Duration::from_secs_f32(GUIDE_AIM))
-                    .unwrap_or(now)
-            } else {
-                now
-            });
+            self.closed_at = Some(now);
+            // The aim was skipped, so the outline is not waited for — but the
+            // slide is *not*, and it reads its clock off `closed_at` above.
+            self.aim_skipped = resting;
         }
         self.mode = Some(Mode::Bar);
         self.power = None;
@@ -1873,7 +1882,8 @@ impl Guide {
     /// column comes in on, run the other way.
     pub fn leaving(&self) -> Option<f32> {
         let at = self.closed_at?;
-        let gone = (at.elapsed().as_secs_f32() - GUIDE_AIM).max(0.0) / GUIDE_LEAVE;
+        let wait = if self.aim_skipped { 0.0 } else { GUIDE_AIM };
+        let gone = (at.elapsed().as_secs_f32() - wait).max(0.0) / GUIDE_LEAVE;
         (gone < 1.0).then_some(gone)
     }
 
@@ -1892,8 +1902,10 @@ impl Guide {
     /// Whether the menu has been put away but the outline is still on its way
     /// to the window that is about to grow.
     pub fn aiming(&self) -> bool {
-        self.closed_at
-            .is_some_and(|at| at.elapsed().as_secs_f32() < GUIDE_AIM)
+        !self.aim_skipped
+            && self
+                .closed_at
+                .is_some_and(|at| at.elapsed().as_secs_f32() < GUIDE_AIM)
     }
 
     /// How far the outline has gone on its way from the column to the window
@@ -4134,6 +4146,13 @@ mod tests {
         // [`Guide::open`] — so there is nothing for the outline to travel to
         // and the window grows back at once.
         assert!(!guide.aiming(), "the ring is already on the card");
+        // And skipping that wait must not skip the slide's first frames with
+        // it: the column leaves from where it stood, over its whole clock.
+        assert!(
+            guide.slide_out() < 0.05,
+            "the column leaves from standing, not a quarter of the way out: {}",
+            guide.slide_out()
+        );
         std::thread::sleep(std::time::Duration::from_millis(
             (GUIDE_AIM * 1000.0) as u64 + 120,
         ));
