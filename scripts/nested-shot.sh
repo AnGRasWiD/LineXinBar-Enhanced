@@ -184,7 +184,13 @@ env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET \
         fi
         kill $lxb 2>/dev/null || true
         wait $lxb 2>/dev/null || true
-    ' bash "$root" "$socket" "$lifetime" "$inside" "$out" > "$out/nested.log" 2>&1
+        # And the shell the compositor started, which can outlive it: a
+        # `kill` of the compositor is not always a kill of the child it
+        # spawned, and one was found still running three quarters of an
+        # hour after its run. The actions belong to this run alone, so a
+        # match on them can only be its shell.
+        pkill -f "lxb-desktop --debug-actions $6" 2>/dev/null || true
+    ' bash "$root" "$socket" "$lifetime" "$inside" "$out" "$actions" > "$out/nested.log" 2>&1
 
 shots=("$scratch_home"/Pictures/Screenshots/*.png)
 if [[ ! -e "${shots[0]}" ]]; then
