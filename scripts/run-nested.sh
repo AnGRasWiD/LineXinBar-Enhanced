@@ -65,12 +65,20 @@ if [[ -n "$host_display" ]]; then
     host_env+=("DISPLAY=$host_display")
 fi
 
-"${host_env[@]}" "$root/target/release/lxb" "${args[@]}" --socket "$socket" --shell &
+log="${TMPDIR:-/tmp}/lxb-nested-$$.log"
+"${host_env[@]}" "$root/target/release/lxb" "${args[@]}" --socket "$socket" --shell \
+    > >(tee "$log") 2>&1 &
 compositor=$!
 
+bridge=""
 cleanup() {
+    if [[ -n "$bridge" ]]; then
+        kill "$bridge" 2>/dev/null || true
+        wait "$bridge" 2>/dev/null || true
+    fi
     kill "$compositor" 2>/dev/null || true
     wait "$compositor" 2>/dev/null || true
+    echo "log: $log"
 }
 trap cleanup EXIT INT TERM
 
@@ -84,6 +92,24 @@ done
 if [[ ! -S "$runtime/$socket" ]]; then
     echo "compositor did not create $runtime/$socket" >&2
     exit 1
+fi
+
+# The clipboard bridge, which needs the nested session's own XWayland display.
+# Waited for in the compositor's log rather than guessed at, and skipped with
+# a word when there is none: a session without XWayland is still a session, it
+# just cannot share a clipboard.
+nested_x=""
+for _ in $(seq 1 100); do
+    nested_x="$(grep -m1 'XWayland ready' "$log" 2>/dev/null | grep -oE ':[0-9]+' | tail -1 || true)"
+    [[ -n "$nested_x" ]] && break
+    sleep 0.1
+done
+if [[ -n "$nested_x" ]]; then
+    "$root/scripts/nested-clipboard.sh" "$nested_x" "$host_display" &
+    bridge=$!
+    echo "clipboard: shared with this desktop ($nested_x <-> ${host_display:-no display})"
+else
+    echo "note: no XWayland display found; the clipboard stays inside the session" >&2
 fi
 
 wait "$compositor"
